@@ -474,13 +474,12 @@ function startIntro() {
   const p = W.pid && W.app?.byId()?.get(W.pid);
   const names = W.app?.traitNames?.() || [];
   const who = p ? `#${p.i}  ·  ${nameOf(p, names) || 'your Pocket'}` : 'The garden of every Pocket';
-  const sea = seasonOf();
   W.intro = { t: 0, dur: 7.2, yaw0: W.yaw + 0.85, yaw1: W.yaw };
   W.flyIn = 0;
   const el = $('.wd-intro', W.root);
   if (el) {
     el.hidden = false; el.style.opacity = '1';
-    const eye = $('.wd-intro-eye', el); if (eye) { const an = /^[aeiou]/i.test(sea.label) ? 'An' : 'A'; eye.textContent = `${an} ${sea.label} garden of 2,500 Pockets`; }
+    const eye = $('.wd-intro-eye', el); if (eye) eye.textContent = 'A garden of 2,500 Pockets';
     const sub = $('.wd-intro-sub', el); if (sub) { sub.textContent = who; sub.style.opacity = '0'; }
   }
   W.root.classList.add('intro-on');
@@ -680,7 +679,7 @@ function renderSheet(focusQ) {
       <button type="button" class="wd-q${skyZone() === 'local' ? ' on' : ''}" data-act="zone-local" aria-pressed="${skyZone() === 'local'}">My local time</button>
       <button type="button" class="wd-q${skyZone() === 'ist' ? ' on' : ''}" data-act="zone-ist" aria-pressed="${skyZone() === 'ist'}">India time (IST)</button>
     </div>
-    <p class="wd-fine">The light also follows the season where you are — ${seasonLabel()} right now.</p>
+    <p class="wd-fine">The light follows the time of day where you are.</p>
     <div class="wd-qlabel">Weather</div>
     <div class="wd-qrow" role="group" aria-label="Weather">
       <button type="button" class="wd-q${W.wx !== 'rain' ? ' on' : ''}" data-act="wx-clear" aria-pressed="${W.wx !== 'rain'}">Clear</button>
@@ -700,7 +699,7 @@ function renderSheet(focusQ) {
       <button type="button" class="wd-q${W.cine ? ' on' : ''}" data-act="cine" aria-pressed="${!!W.cine}">Hide controls</button>
       <button type="button" class="wd-q${posterOn() ? ' on' : ''}" data-act="poster" aria-pressed="${posterOn()}">Photo frame</button>
     </div>
-    <p class="wd-fine">Tap the title to change the sky. The light also follows the season where you are (${seasonLabel()}). V or a double-tap resets the camera. T starts a tour, O opens the overview, I hides the controls, P takes a photo. Your last Pocket, sky, time, weather and quality stay on this device.</p>
+    <p class="wd-fine">Tap the title to change the sky. The light follows the time of day where you are. V or a double-tap resets the camera. T starts a tour, O opens the overview, I hides the controls, P takes a photo. Your last Pocket, sky, time, weather and quality stay on this device.</p>
   </div>`;
   if (keep) $(`.wd-q[data-q="${keep}"]`, sh)?.focus({ preventScroll: true });
 }
@@ -2085,8 +2084,9 @@ function decoratePoster(src, w, theme) {
     const title = pock ? `#${pock.i}    ${nameOf(pock, names) || 'Pocket'}` : 'Pocket World';
     const stage = !pock ? 'A garden of every Pocket' : pock.seg === 'reveal' ? 'Spirit' : pock.seg === 'plant' ? 'Plant' : 'Seed';
     const rar = pock ? rarityOf(pock) : '';
-    const sea = seasonOf();
-    const sub = `${stage}${rar ? '  ·  ' + rar : ''}  ·  ${sea.label}`;
+    const dusk = w.skyDusk || 0, h = skyHour();
+    const phase = (w.skyDay ?? 1) < 0.4 ? 'night' : dusk > 0.3 ? (h < 12 ? 'dawn' : 'golden hour') : 'day';
+    const sub = `${stage}${rar ? '  ·  ' + rar : ''}  ·  ${phase}`;
     const y0 = src.height + pad * 1.2;
     g.fillStyle = look.ink; g.font = `700 ${Math.round(bar * 0.32)}px Georgia, "Times New Roman", serif`; g.textBaseline = 'top';
     g.fillText(title, pad, y0, out.width - pad * 2 - Math.round(bar * 2.2));
@@ -2999,9 +2999,8 @@ function updateSky(force) {
   if (totalM < 0) totalM += 24 * 60;
   const hh = Math.floor(totalM / 60), mm = totalM % 60;
   const zone = clockZoneLabel();
-  const seaName = seasonOf().name;
   const phase = night ? 'night' : duskUse > 0.3 ? (h < 12 ? 'dawn' : 'golden hour') : 'day';
-  const long = W.skyMode === 'auto' ? `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${zone} · ${seaName} ${phase}` : W.skyMode === 'day' ? 'Always day' : 'Always night';
+  const long = W.skyMode === 'auto' ? `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${zone} · ${phase}` : W.skyMode === 'day' ? 'Always day' : 'Always night';
   const ck = $('.wd-clock', W.root); if (ck && ck.textContent !== long) ck.textContent = long;
   if (changed && !force) { if (W.player && W.pid) makePlayer(W.app.byId().get(W.pid)); if (W.mode !== 'form') refreshYou(); }
 }
