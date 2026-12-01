@@ -366,7 +366,7 @@ function setWorld(on, params) {
       el.innerHTML = '<div class="wd-boot"><div class="wd-boot-card"><p class="wd-eye">Pocket World</p><p class="wd-boot-msg">Planting the garden…</p></div></div>';
     }
   }
-  import('./world.js').then((m) => { worldMod = m; if (!worldOn) return; m.openWorld({ byId: () => S.byId, traitNames: () => S.traitNames, atlas: () => ATLAS, ready: () => stateP }, params, { close: () => { const id = params?.id; const p = id && S.byId.get(id); const view = (p && { seed: 'soil', plant: 'garden', reveal: 'heaven' }[p.seg]) || S.view; location.hash = p ? `#/${view}/${p.i}` : `#/${view}`; }, openDrawer: (id) => openDetail(id) }); })
+  import('./world.js?v=20261201c').then((m) => { worldMod = m; if (!worldOn) return; m.openWorld({ byId: () => S.byId, traitNames: () => S.traitNames, atlas: () => ATLAS, ready: () => stateP }, params, { close: () => { const id = params?.id; const p = id && S.byId.get(id); const view = (p && { seed: 'soil', plant: 'garden', reveal: 'heaven' }[p.seg]) || S.view; location.hash = p ? `#/${view}/${p.i}` : `#/${view}`; }, openDrawer: (id) => openDetail(id) }); })
     .catch(() => { el.innerHTML = '<div class="wd-fail"><div class="wd-panel"><h2>Pocket World</h2><p class="wd-sub">Could not load Pocket World. Check your connection and try again.</p><div class="wd-row"><a class="wd-btn alt" href="#/soil">Back to the almanac</a></div></div></div>'; });
 }
 let worldWarm = false;
@@ -374,11 +374,11 @@ function warmWorld() {
   if (worldWarm) return;
   worldWarm = true;
   try {
-    for (const href of ['/world.js', '/vendor/three.module.min.js', '/world-data.js']) {
+    for (const href of ['/world.js?v=20261201c', '/vendor/three.module.min.js', '/world-data.js?v=20261201c']) {
       const l = document.createElement('link'); l.rel = 'modulepreload'; l.href = href; l.crossOrigin = 'anonymous'; document.head.appendChild(l);
     }
   } catch {}
-  import('./world.js').then((m) => { worldMod = m; }).catch(() => { worldWarm = false; });
+  import('./world.js?v=20261201c').then((m) => { worldMod = m; }).catch(() => { worldWarm = false; });
 }
 let walletReturn = ''; // the exact wallet card you left from, so closing a Pocket opened from a wallet lands back on that card
 function route(e) {

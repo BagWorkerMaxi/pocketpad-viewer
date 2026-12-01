@@ -19,7 +19,7 @@ A free, unofficial 3D garden of all 2,500 Pocket Pad Pockets. Visitors type a Po
 The garden is the point. The HUD stays quiet: Back, the title (clock), Go, sound and share up top; Photo, Find and Settings by the mini-map.
 
 - **Roam** as a Pocket. Go accepts a number or a 0x wallet. The start form sits over the live garden with a quiet HUD (just Back and the title). Recents and suggestions sit under the card.
-- **Sky** follows the visitor’s **local time** by default (the browser clock, including DST and fractional offsets such as +5:45). Settings also offer **India time (IST)**. The clock label shows the zone in use (`local` or `IST`) and the phase of the day, for example `14:00 IST · day`. India visitors already on IST see `IST` in local mode too. Tap the title to lock Day or Night, or leave it “By the clock.” Dawn and golden-hour lighting, the intro, Tour, and photo-frame colours all follow that same sky. The sky, fog, sunlight, pond and garden overview still shift a little with the time of year, but no season name is shown. Distance uses a cinematic fog curve (a soft mid-field fade and a little ground haze) so far plots recede, without a heavy depth-of-field pass.
+- **Sky** follows the visitor’s **local time** (the browser clock, including DST and fractional offsets such as +5:45). The clock shows the time of day and the phase, for example `14:00 · day`. Tap the title to lock Day or Night, or leave it “By the clock.” Dawn and golden-hour lighting, the intro, Tour, and photo-frame colours all follow that same sky. The sky, fog, sunlight, pond and garden overview still shift a little with the time of year, but no season name is shown. Distance uses a cinematic fog curve (a soft mid-field fade and a little ground haze) so far plots recede, without a heavy depth-of-field pass.
 - **Weather** is Clear or a light rain, set in Settings.
 - **Find** opens one short menu: thirsty plants, garden overview, a tour, other Pockets on this plot (when there are some), and hide the controls.
 - **Thirsty plants** get a soft glow on the map and a list you can jump from.
@@ -73,7 +73,7 @@ Constants live in `CFG` at the top of `world.js`:
 - `THIRST_MAX` — cap on thirsty glow rings (one instanced draw call).
 - `MP_URL` — WebSocket URL for Multiplayer. Leave empty on previews and until a Cloudflare Worker is deployed. On localhost the client falls back to `ws://127.0.0.1:8788/ws`.
 
-Sky time is stored as `world:skyZone` (`local` or `ist`). Sky lock is `world:sky` (`auto`, `day`, `night`). Play mode is `world:mp` (`0` or `1`). A local-only override `world:mpUrl` can point at `wrangler dev`.
+Sky lock is stored as `world:sky` (`auto`, `day`, `night`). Play mode is `world:mp` (`0` or `1`). A local-only override `world:mpUrl` can point at `wrangler dev`.
 
 Quality (Auto / Low / Medium / High) scales pixel ratio, shadows and extra effects. Auto will drop to Low if the GPU is struggling, and on a phone it drops resolution a little sooner (and raises it more cautiously) than on a desktop.
 

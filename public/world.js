@@ -21,7 +21,7 @@
 // UI: skeleton() builds the HUD. Prefs stay in localStorage under world:* keys. Share links
 //   are /w/world/<id>?at=&look= and get a World-specific Open Graph card from api/og-world.js.
 import * as THREE from './vendor/three.module.min.js';
-import { SUPPLY, CELL, POND_R, hash32, rng, stateOf, timeLeft, styleFor, animate, paceOf, layout, patchLayout, attrOf } from './world-data.js';
+import { SUPPLY, CELL, POND_R, hash32, rng, stateOf, timeLeft, styleFor, animate, paceOf, layout, patchLayout, attrOf } from './world-data.js?v=20261201c';
 
 // Tunable constants — documented in WORLD.md. Keep these cheap so mid-range phones stay smooth.
 const CFG = {
@@ -674,11 +674,6 @@ function renderSheet(focusQ) {
       <button type="button" class="wd-q${W.skyMode === 'day' ? ' on' : ''}" data-act="sky-day" aria-pressed="${W.skyMode === 'day'}">Day</button>
       <button type="button" class="wd-q${W.skyMode === 'night' ? ' on' : ''}" data-act="sky-night" aria-pressed="${W.skyMode === 'night'}">Night</button>
     </div>
-    <div class="wd-qlabel">Sky time</div>
-    <div class="wd-qrow" role="group" aria-label="Sky time">
-      <button type="button" class="wd-q${skyZone() === 'local' ? ' on' : ''}" data-act="zone-local" aria-pressed="${skyZone() === 'local'}">My local time</button>
-      <button type="button" class="wd-q${skyZone() === 'ist' ? ' on' : ''}" data-act="zone-ist" aria-pressed="${skyZone() === 'ist'}">India time (IST)</button>
-    </div>
     <p class="wd-fine">The light follows the time of day where you are.</p>
     <div class="wd-qlabel">Weather</div>
     <div class="wd-qrow" role="group" aria-label="Weather">
@@ -815,7 +810,7 @@ function mount(root, app, hooks) {
   W = { root, app, hooks, ac, tex: [], keys: new Set(), pointers: new Map(), joy: null, paused: false, failed: false, raf: 0, timer: 0,
     yaw: 0, pitch: 0.42, dist: 8, camT: new THREE.Vector3(), t: 0, last: performance.now(), frames: 0, fpsT: 0, fps: 0, slow: 0, fast: 0, slowTick: 0,
     player: null, pid: null, mode: 'form', vel: new THREE.Vector2(), pos: new THREE.Vector2(), hover: 0, hi: -1, hiUntil: 0, shake: 0, size: { w: 1, h: 1 },
-    skyMode: (() => { try { const v = localStorage.getItem('world:sky'); return v === 'day' || v === 'night' ? v : 'auto'; } catch { return 'auto'; } })(), skyZone: (() => { try { return localStorage.getItem('world:skyZone') === 'ist' ? 'ist' : 'local'; } catch { return 'local'; } })(), wx: (() => { try { return localStorage.getItem('world:wx') === 'rain' ? 'rain' : 'clear'; } catch { return 'clear'; } })(), quality: 'auto', night: false, motion: reduce() ? 0 : 1, liveLaid: false, lowFx: false, flyBias: 0, flyHold: 0, depth: 0, underOn: false, walked: 0, visited: new Set(), idle: 0, sit: null, bumps: [], trailLast: 0 };
+    skyMode: (() => { try { const v = localStorage.getItem('world:sky'); return v === 'day' || v === 'night' ? v : 'auto'; } catch { return 'auto'; } })(), wx: (() => { try { return localStorage.getItem('world:wx') === 'rain' ? 'rain' : 'clear'; } catch { return 'clear'; } })(), quality: 'auto', night: false, motion: reduce() ? 0 : 1, liveLaid: false, lowFx: false, flyBias: 0, flyHold: 0, depth: 0, underOn: false, walked: 0, visited: new Set(), idle: 0, sit: null, bumps: [], trailLast: 0 };
   loadWalk(); wxBtn();
   const cv = $('.wd-cv', root);
   let renderer = null;
@@ -1078,11 +1073,12 @@ function fadeLocalNearCam() {
       const top = new THREE.Vector3(W.pos.x, y0 + (pl.h || 1) * 0.85, W.pos.y);
       mid.project(W.camera); bot.project(W.camera); top.project(W.camera);
       const ndcH = Math.abs(top.y - bot.y);
-      onScreen = mid.z < 1 && mid.x > -1.08 && mid.x < 1.08 && mid.y > -0.9 && mid.y < 1.08 && ndcH > 0.035;
+      onScreen = mid.z < 1 && mid.x > -1.08 && mid.x < 1.08 && mid.y > -0.9 && mid.y < 1.08 && ndcH > 0.06;
     } catch {}
     const dug = typeof burrowing === 'function' && burrowing();
+    const far = (W.distCur ?? W.dist ?? 0) >= 10;
     pl.sh.material.opacity = shA;
-    pl.sh.visible = !dug && !!pl.p && shA >= 0.08 && onScreen && pl.root.visible !== false;
+    pl.sh.visible = !dug && !!pl.p && !far && shA >= 0.08 && onScreen && pl.root.visible !== false;
   }
 }
 // One dirt skin for the underground lid, pond wall and lip, so they read as one volume — no hard colour crease at the join.
@@ -1785,7 +1781,7 @@ function buildPockets() {
       const g = new THREE.InstancedBufferGeometry(); g.index = base.index.clone(); g.setAttribute('position', base.attributes.position.clone()); g.setAttribute('uv', base.attributes.uv.clone()); // own copies, so disposing one never frees the others
       const m = new THREE.Mesh(g, mat); m.frustumCulled = false; scene.add(m); W.meshes[s] = m;
     }
-    W.mound = new THREE.InstancedMesh(new THREE.SphereGeometry(0.5, 6, 2, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x6b4529, flatShading: true }), SUPPLY); W.mound.frustumCulled = false; scene.add(W.mound);
+    W.mound = new THREE.InstancedMesh(new THREE.SphereGeometry(0.5, 6, 2, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x6b4529, flatShading: true }), SUPPLY); W.mound.frustumCulled = false; scene.add(W.mound); W.moundIds = new Float32Array(SUPPLY);
     W.shId = new Float32Array(SUPPLY); W.shH = new Float32Array(SUPPLY); W.shPad = new Float32Array(SUPPLY); W.shY = new Float32Array(SUPPLY);
     const shMat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, toneMapped: false,
@@ -1858,7 +1854,7 @@ void main(){
       T.set([tint[0], tint[1], tint[2], droop], i * 4); X.set([p.i, cell && cell[5] ? 1 : 0], i * 2);
       const entry = { x: q.x, z: q.z, r: live === 'seed' ? 0.38 : 0.5, id: p.i, seg: live, h, top: hover + h, ph, hover, bob, pocket: true, solid: live !== 'reveal' };
       W.pk.set(p.i, entry); const k = hkey(q.x, q.z); let arr = W.hashT.get(k); if (!arr) W.hashT.set(k, arr = []); arr.push(entry);
-      if (live === 'seed') { o.position.set(q.x, 0, q.z); o.scale.set(1.05, 0.5, 1.05); o.rotation.set(0, ph, 0); o.updateMatrix(); W.mound.setMatrixAt(nm++, o.matrix); }
+      if (live === 'seed') { o.position.set(q.x, 0, q.z); o.scale.set(1.05, 0.5, 1.05); o.rotation.set(0, ph, 0); o.updateMatrix(); if (W.moundIds) W.moundIds[nm] = p.i; W.mound.setMatrixAt(nm++, o.matrix); }
       const sh = live === 'reveal' ? 1.1 : live === 'seed' ? 1.2 : 1.35; o.position.set(q.x, 0.13, q.z); o.scale.set(sh, 1, sh * 0.8); o.rotation.set(0, 0, 0); o.updateMatrix(); W.shadow.setMatrixAt(ns, o.matrix);
       if (W.shId) { W.shId[ns] = p.i; W.shH[ns] = h; W.shPad[ns] = Math.max(w, h) * 0.55; W.shY[ns] = hover; }
       ns++;
@@ -1875,13 +1871,28 @@ void main(){
     g.instanceCount = written; mesh.visible = written > 0;
     if (at) { mesh.material.uniforms.uDay.value = at.d; mesh.material.uniforms.uNightTex.value = at.n; }
   }
-  W.mound.count = nm; W.mound.instanceMatrix.needsUpdate = true; W.shadow.count = ns; W.shadow.instanceMatrix.needsUpdate = true; W.drop.count = nd; W.drop.instanceMatrix.needsUpdate = true;
+  W.mound.count = nm; W.mound.instanceMatrix.needsUpdate = true; W.shadow.count = ns; W.shadow.instanceMatrix.needsUpdate = true; W.drop.count = nd; W.drop.instanceMatrix.needsUpdate = true; syncHiddenMound();
   if (W.shadow?.geometry?.attributes?.iShId) {
     W.shadow.geometry.attributes.iShId.needsUpdate = true;
     W.shadow.geometry.attributes.iShH.needsUpdate = true;
     if (W.shadow.geometry.attributes.iShPad) W.shadow.geometry.attributes.iShPad.needsUpdate = true;
     if (W.shadow.geometry.attributes.iShY) W.shadow.geometry.attributes.iShY.needsUpdate = true;
   }
+}
+function syncHiddenMound() {
+  if (!W?.mound || !W.moundIds) return;
+  const hideId = W.common?.uHide?.value ?? W.pid ?? -1;
+  const o = new THREE.Object3D();
+  const m = new THREE.Matrix4();
+  for (let i = 0; i < (W.mound.count || 0); i++) {
+    W.mound.getMatrixAt(i, m);
+    m.decompose(o.position, o.quaternion, o.scale);
+    if (W.moundIds[i] === hideId) o.scale.set(0, 0, 0);
+    else o.scale.set(1.05, 0.5, 1.05);
+    o.updateMatrix();
+    W.mound.setMatrixAt(i, o.matrix);
+  }
+  W.mound.instanceMatrix.needsUpdate = true;
 }
 
 // ---------------- the roaming Pocket ----------------
@@ -1910,12 +1921,12 @@ function setPlayer(params) {
     refreshYou(); help(); updatePlot(); stopMp();
     if (!W.meshes) boot(true, 'Almost ready…');
   } else showStart(params.msg);
-  W.common.uHide.value = W.pid ?? -1; W.plotKey = null; W.labKey = null; W.root.classList.toggle('form', W.mode === 'form');
+  W.common.uHide.value = W.pid ?? -1; syncHiddenMound(); W.plotKey = null; W.labKey = null; W.root.classList.toggle('form', W.mode === 'form');
   if (W.mode === 'pocket' || W.mode === 'explore') consumeViewHash();
 }
 function showStart(msg) {
   resetOverlays(); stopMp();
-  W.mode = 'form'; W.pid = null; W.common.uHide.value = -1; if (W.player) { W.scene.remove(W.player.root); W.player.dispose(); W.player = null; }
+  W.mode = 'form'; W.pid = null; W.common.uHide.value = -1; syncHiddenMound(); if (W.player) { W.scene.remove(W.player.root); W.player.dispose(); W.player = null; }
   $('.wd-you', W.root).hidden = true; $('.wd-plot', W.root).hidden = true; flyUI(); sitUI(); boot(false);
   const hh = $('.wd-help', W.root); if (hh) { hh.classList.add('gone'); hh.textContent = ''; } W.root.classList.add('hint-gone'); clearTimeout(W.helpT);
   const s = $('.wd-start', W.root);
@@ -2591,7 +2602,6 @@ function bindUI(sig) {
     else if (act === 'overview') { closeSheet(); openOverview(); }
     else if (act === 'thirst') { closeSheet(); showThirstList(); }
     else if (act === 'sky-auto' || act === 'sky-day' || act === 'sky-night') { W.skyMode = act.slice(4); try { localStorage.setItem('world:sky', W.skyMode); } catch {} updateSky(true); renderSheet(); }
-    else if (act === 'zone-local' || act === 'zone-ist') { setSkyZone(act === 'zone-ist' ? 'ist' : 'local'); renderSheet(); toast(autoSkyToast()); }
     else if (act === 'wx-clear' || act === 'wx-rain') { setWeather(act === 'wx-rain' ? 'rain' : 'clear'); renderSheet(); }
     else if (act === 'cine') { closeSheet(); setCine(true, true); toast('Controls hidden — press I or Esc to show them'); }
     else if (act === 'poster') { setPosterOn(!posterOn()); toast(posterOn() ? 'Photos will include a poster frame' : 'Photos will be the garden only'); renderSheet(); }
@@ -2977,19 +2987,11 @@ function drawMap() {
   g.fillStyle = '#fffce8'; g.font = '700 9px ui-sans-serif, system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'top'; g.fillText('N', 80, 13);
 }
 
-// ---------------- sky (follows the visitor's local time, or IST if they pick it) ----------------
-function skyZone() { try { return (W && (W.skyZone === 'ist' || W.skyZone === 'local')) ? W.skyZone : (localStorage.getItem('world:skyZone') === 'ist' ? 'ist' : 'local'); } catch { return 'local'; } }
-function setSkyZone(z) { const v = z === 'ist' ? 'ist' : 'local'; if (W) W.skyZone = v; try { localStorage.setItem('world:skyZone', v); } catch {} updateSky(true); }
+// ---------------- sky (follows the visitor's local time of day) ----------------
 function localHour(ms = Date.now()) { const d = new Date(ms); return d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600 + d.getMilliseconds() / 3.6e6; }
-export function istHour(ms = Date.now()) { return ((ms / 36e5 + 5.5) % 24 + 24) % 24; }
-function clockHour(ms = Date.now()) { return skyZone() === 'ist' ? istHour(ms) : localHour(ms); }
-function clockZoneLabel() {
-  if (skyZone() === 'ist') return 'IST';
-  try { const tz = Intl.DateTimeFormat().resolvedOptions().timeZone; if (tz === 'Asia/Kolkata' || tz === 'Asia/Calcutta') return 'IST'; } catch {}
-  if (-new Date().getTimezoneOffset() === 330) return 'IST';
-  return 'local';
-}
-function autoSkyToast() { return skyZone() === 'ist' ? 'Sky follows India time' : 'Sky follows your local time'; }
+function clockHour(ms = Date.now()) { return localHour(ms); }
+function autoSkyToast() { return 'Sky follows the time of day where you are'; }
+try { localStorage.removeItem('world:skyZone'); } catch {}
 
 function sunPose(h, day) {
   const t = clamp((h - 5.0) / 14.6, 0, 1);
@@ -3016,15 +3018,14 @@ function updateSky(force) {
   const night = (W.skyDay ?? day) < 0.4, changed = night !== W.night; W.night = night; W.common.uNight.value = night ? 1 : 0;
   const title = $('.wd-title', W.root);
   if (title) {
-    title.setAttribute('aria-label', W.skyMode === 'auto' ? `${autoSkyToast()}. Tap for always day` : W.skyMode === 'day' ? 'Always day. Tap for always night' : `Always night. Tap to follow ${skyZone() === 'ist' ? 'India time' : 'your local time'}`);
+    title.setAttribute('aria-label', W.skyMode === 'auto' ? `${autoSkyToast()}. Tap for always day` : W.skyMode === 'day' ? 'Always day. Tap for always night' : 'Always night. Tap to follow the time of day where you are');
   }
   let totalM = Math.round(h * 60);
   if (totalM >= 24 * 60) totalM -= 24 * 60;
   if (totalM < 0) totalM += 24 * 60;
   const hh = Math.floor(totalM / 60), mm = totalM % 60;
-  const zone = clockZoneLabel();
   const phase = night ? 'night' : duskUse > 0.3 ? (h < 12 ? 'dawn' : 'golden hour') : 'day';
-  const long = W.skyMode === 'auto' ? `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${zone} · ${phase}` : W.skyMode === 'day' ? 'Always day' : 'Always night';
+  const long = W.skyMode === 'auto' ? `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} · ${phase}` : W.skyMode === 'day' ? 'Always day' : 'Always night';
   const ck = $('.wd-clock', W.root); if (ck && ck.textContent !== long) ck.textContent = long;
   if (changed && !force) { if (W.player && W.pid) makePlayer(W.app.byId().get(W.pid)); if (W.mode !== 'form') refreshYou(); }
 }
@@ -3288,14 +3289,14 @@ function installDebugHooks() {
       window.__worldPretty = () => { if (!W) return; W._pretty = true; W.lowFx = false; };
       window.__worldQuality = (q) => { if (!W) return; applyQuality(q || 'auto'); return W.quality; };
       window.__worldSheet = (on) => { if (on === false) closeSheet(); else openSheet(); return !$('.wd-sheet', W.root)?.hidden; };
-      window.__worldHour = (h) => { if (!W) return null; if (h !== undefined) { W.hourOverride = (h === false || h === null) ? null : Number(h); updateSky(true); } return { hour: skyHour(), day: W.skyDay, dusk: W.skyDusk, night: !!W.night, zone: skyZone(), label: clockZoneLabel() }; };
+      window.__worldHour = (h) => { if (!W) return null; if (h !== undefined) { W.hourOverride = (h === false || h === null) ? null : Number(h); updateSky(true); } return { hour: skyHour(), day: W.skyDay, dusk: W.skyDusk, night: !!W.night }; };
       window.__worldSeason = (s) => { if (!W) return null; if (s !== undefined) { W.seasonOverride = (s === 'winter' || s === 'spring' || s === 'summer' || s === 'autumn') ? s : null; updateSky(true); } return seasonOf(); };
       window.__worldPhoto = () => photo();
       window.__worldMp = () => ({ wanted: mpWanted(), pref: mpPref(), url: mpUrl(), ...(W?.mp?.debug?.() || { status: !mpUrl() && mpWanted() ? 'off' : (W?.mp ? W.mp.status?.() : 'off'), peers: [], socketsOpened: 0, socketsClosed: 0, readyState: -1 }) });
       window.__worldSetMp = (on) => { if (!MP_ENABLED) return window.__worldMp?.() || { status: 'off', readyState: -1 }; setMpPref(!!on); return window.__worldMp(); };
       window.__worldPlace = (x, z, yaw) => { if (!W || W.mode === 'form') return null; W.travel = null; W.sit = null; W.pos.set(+x, +z); W.vel.set(0, 0); W.idle = 0; if (yaw != null && Number.isFinite(+yaw)) W.yaw = +yaw; try { snapCam(); } catch {} return { x: +W.pos.x.toFixed(2), z: +W.pos.y.toFixed(2), yaw: +W.yaw.toFixed(3) }; };
       window.__worldHold = (keys) => { if (!W) return []; W.keys.clear(); for (const k of (keys || [])) W.keys.add(String(k).toLowerCase()); return [...W.keys]; };
-      window.__worldSkyZone = (z) => { if (z === 'ist' || z === 'local') setSkyZone(z); return { zone: skyZone(), hour: skyHour(), label: clockZoneLabel() }; };
+      window.__worldSkyZone = () => ({ hour: skyHour() });
       window.__worldIntro = (on) => { try { if (on === false) { localStorage.setItem('world:intro', '1'); finishIntro(true); return false; } localStorage.removeItem('world:intro'); } catch {} startIntro(); return !!W.intro; };
       window.__worldTour = (on) => { if (on === false) { finishTour(true); return false; } startTour(); return !!W.tour; };
       window.__worldCine = (on) => { setCine(on !== false); return !!W.cine; };
