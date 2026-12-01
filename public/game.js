@@ -604,7 +604,7 @@ class Run {
       if (this.form === 'ghost') { const g = c.createRadialGradient(0, -44, 4, 0, -44, 70); g.addColorStop(0, 'rgba(255,250,220,.9)'); g.addColorStop(1, 'rgba(255,250,220,0)'); c.fillStyle = g; c.beginPath(); c.arc(0, -44, 70, 0, 7); c.fill(); }
       const S = this.form === 'spirit' ? 86 : this.form === 'seed' ? 80 : 96;
       const hh = drawForm(c, this.form, this.sprite, S, t, { grow: this.sproutT, day: this.day, colors: this.P.sproutColors });
-      if (this.form === 'ghost' || (this.form === 'spirit' && this.P.halo)) { c.strokeStyle = '#ffd34d'; c.lineWidth = 4; c.beginPath(); c.ellipse(0, -hh - 12, 22, 6, 0, 0, 7); c.stroke(); }
+      if (this.form === 'ghost') { c.strokeStyle = '#ffd34d'; c.lineWidth = 4; c.beginPath(); c.ellipse(0, -hh - 12, 22, 6, 0, 0, 7); c.stroke(); }
       if (this.freeze > 0) { c.fillStyle = 'rgba(170,220,255,.38)'; c.beginPath(); c.arc(0, -36, 46, 0, 7); c.fill(); }
       if (this.shield > 0) { c.strokeStyle = `rgba(160,235,255,${.55 + .2 * Math.sin(t * 8)})`; c.lineWidth = 3; c.beginPath(); c.arc(0, -40, 52, 0, 7); c.stroke(); }
       c.restore();
@@ -682,15 +682,14 @@ function profile(id) {
     body: at('Body') || null, keeps: at('Keeps') || null, pose: at('Pose') || null, charms: Number(at('Charms')) || 0, spirit: p.s || null, rk: p.rk ?? (Number(at('Spirit rank')) || null), sk: p.sk ?? 0, wd: p.wd ?? 0, w: p.w ? Date.parse(p.w) : null };
   P.unrevealed = P.seg === 'reveal' && !P.spirit;
   P.sproutColors = sproutColors(P.palette);
-  P.speed = 1; P.dropMul = 1; P.magnet = 0; P.lightMul = 1; P.fadeMul = 1; P.hitMul = 1; P.shield0 = 0; P.halo = false; P.keepAlly = null; P.spiritPower = null; P.comboBase = 1; P.rarityMul = 1; P.startDay = 1;
+  P.speed = 1; P.dropMul = 1; P.magnet = 0; P.lightMul = 1; P.fadeMul = 1; P.hitMul = 1; P.shield0 = 0; P.keepAlly = null; P.spiritPower = null; P.comboBase = 1; P.rarityMul = 1; P.startDay = 1;
   if (P.seg === 'reveal') {
     if (P.unrevealed) { P.spiritPower = GLIMMER; P.start = 80; }
     else {
       const g = keepsGroup(P.keeps);
       P.spiritPower = SPIRIT_POWERS[P.body] || GLIMMER;
-      P.halo = P.rk != null && P.rk <= 250;
       P.start = Math.round(70 + 30 * (1 - clamp(P.rk || 2500, 1, 2500) / 2500));
-      P.shield0 = Math.min(4, P.charms + (g === 'token' ? 1 : 0) + (P.halo ? 1 : 0));
+      P.shield0 = Math.min(4, P.charms + (g === 'token' ? 1 : 0));
       P.speed = (g === 'light' ? 1.15 : 1) * (P.pose === 'Waving' ? 1.1 : 1);
       P.lightMul = g === 'water' ? 1.25 : 1;
       P.fadeMul = (g === 'snack' ? .85 : 1) * (P.pose === 'Resting' ? .9 : 1);
@@ -750,7 +749,7 @@ function dnaRows(P) {
   }
   const g = keepsGroup(P.keeps);
   rows.push(['Spirit', P.spirit.name, P.spirit.lore || '']);
-  rows.push(['Rank', P.rk ? `#${fmt(P.rk)} of 2,500` : 'unranked', `Starts with ${P.start}% light.${P.halo ? ' Top 250: a halo shield.' : ' Top 250 would add a halo shield.'}`]);
+  rows.push(['Rank', P.rk ? `#${fmt(P.rk)} of 2,500` : 'unranked', `Starts with ${P.start}% light.`]);
   rows.push(['Body', P.body || '–', `Power: ${P.spiritPower.name}. ${P.spiritPower.desc}.`]);
   rows.push(['Keeps', P.keeps || '–', g ? KEEPS[g].desc + '.' : 'A keepsake, no effect.']);
   rows.push(['Pose', P.pose || '–', (POSE[P.pose] || 'No effect') + '.']);
@@ -804,7 +803,7 @@ async function drawCard(res, P, sprite, night) {
   const by = PY * 675 / H; c.fillStyle = 'rgba(0,0,0,.25)'; c.beginPath(); c.ellipse(225, by, 100, 16, 0, 0, 7); c.fill();
   c.save(); c.translate(225, by + 6 - (F.scene === 'heaven' ? 20 : 0));
   const hh = drawForm(c, F.form, sprite, F.form === 'sprout' ? 260 : 230, 0, { grow: 1, day: res.days || 0, colors: P.sproutColors });
-  if (F.form === 'ghost' || P.halo) { c.strokeStyle = '#ffd34d'; c.lineWidth = 6; c.beginPath(); c.ellipse(0, -hh - 18, 46, 12, 0, 0, 7); c.stroke(); }
+  if (F.form === 'ghost') { c.strokeStyle = '#ffd34d'; c.lineWidth = 6; c.beginPath(); c.ellipse(0, -hh - 18, 46, 12, 0, 0, 7); c.stroke(); }
   c.restore(); c.imageSmoothingEnabled = true;
   const g = c.createLinearGradient(450, 0, 1200, 675); g.addColorStop(0, '#13291e'); g.addColorStop(1, '#22150d'); c.fillStyle = g; c.fillRect(450, 0, 750, 675);
   c.fillStyle = 'rgba(255,255,255,.035)'; const rnd = mulberry(res.score + 7); for (let i = 0; i < 260; i++) c.fillRect(450 + rnd() * 750, rnd() * 675, 2, 2);
@@ -1010,7 +1009,7 @@ function overlay(kind) {
     const sub = P.seg === 'plant' ? `${P.start}h on the clock (${P.realLeft == null ? 'real clock unknown' : P.realLeft > 0 ? Math.floor(P.realLeft) + 'h left for real' : 'overdue for real, last stand'}${P.special === 'Morning dew' ? ' + dew' : ''}) · day ${P.startDay} · ${P.sk}-day streak x${P.comboBase.toFixed(2)} · ${lockNote}`
       : P.seg === 'seed' ? `Underground, ${P.start}% moisture. Catch ${SIPS} drops to sprout into a ${P.kind}. Power: ${SEED_POWER.name}`
       : P.unrevealed ? 'This Pocket has passed on, but its spirit is not revealed on Pocket Pad yet. Catch stars to keep your light.'
-      : `${P.spirit.lore || ''} ${P.start}% light · ${P.body} power: ${pw}${P.halo ? ' · halo shield' : ''}`;
+      : `${P.spirit.lore || ''} ${P.start}% light · ${P.body} power: ${pw}`;
     const best = bests()[P.id], seen = (() => { try { return JSON.parse(localStorage.getItem('pocketrun:seen') || '{}'); } catch { return {}; } })()[P.seg];
     const how = P.seg === 'seed' ? ['Move to catch the water seeping down through the soil', 'Rocks, grubs, moles and drought cracks cost moisture', `${SIPS} sips and you sprout into a young plant. ${SEED_POWER.name} smashes hazards near you`]
       : P.seg === 'plant' ? ['Catch drops to refill the 72h clock. A day passes every 4 seconds', `${WEATHER[P.weather]?.desc || 'Dodge the hazards'}`, `${P.companion} becomes your power on day ${UNLOCK.power}, ${P.visitors} help from day ${UNLOCK.ally}`]
@@ -1109,7 +1108,7 @@ async function lbSubmit() {
 
 // Plain facts about how a Pocket plays, for Pocket Wrapped (same profile() the game itself uses).
 export function runInfo(app, id) {
-  A = app; const P = profile(id), out = { seg: P.seg, unrevealed: P.unrevealed, rarity: P.rarity, rarityPerk: RPERK[P.rIdx], start: P.start, startDay: P.startDay, halo: P.halo, comboBase: P.comboBase };
+  A = app; const P = profile(id), out = { seg: P.seg, unrevealed: P.unrevealed, rarity: P.rarity, rarityPerk: RPERK[P.rIdx], start: P.start, startDay: P.startDay, comboBase: P.comboBase };
   if (P.seg === 'seed') { out.power = { name: SEED_POWER.name, desc: SEED_POWER.desc, note: 'Charged from the start' }; out.unit = '% moisture'; }
   else if (P.seg === 'plant') {
     const pw = POWERS[P.companion], al = ALLIES[P.visitors];

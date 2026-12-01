@@ -3,11 +3,21 @@ import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 const root = new URL('../public/', import.meta.url).pathname;
-const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json' };
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json' };
 const cache = new Map();
 createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   try {
+    if (url.pathname.startsWith('/w/') || url.pathname === '/w') {
+      const parts = url.pathname.split('/').filter(Boolean);
+      if (parts[1] === 'world') url.searchParams.set('world', parts[2] || '');
+      else if (parts[1] === 'wallet') { url.searchParams.set('addr', parts[2] || ''); if (parts[3]) url.searchParams.set('card', parts[3]); }
+      else if (parts[1]) { url.searchParams.set('id', parts[1]); if (parts[2]) url.searchParams.set('card', parts[2]); }
+      const mod = await import('../api/share.js'), fn = mod.GET || mod[req.method];
+      if (!fn) { res.writeHead(405); res.end(); return; }
+      const r = await fn(new Request(url, { method: 'GET', headers: { ...req.headers, 'x-forwarded-for': req.headers['x-forwarded-for'] || req.socket.remoteAddress } }));
+      res.writeHead(r.status, Object.fromEntries(r.headers)); res.end(Buffer.from(await r.arrayBuffer())); return;
+    }
     if (url.pathname.startsWith('/api/')) {
       const name = url.pathname.slice(5).replace(/[^a-z]/g, '');
       const key = url.pathname + url.search, hit = cache.get(key);
