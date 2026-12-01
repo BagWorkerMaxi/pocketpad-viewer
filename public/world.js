@@ -21,7 +21,7 @@
 // UI: skeleton() builds the HUD. Prefs stay in localStorage under world:* keys. Share links
 //   are /w/world/<id>?at=&look= and get a World-specific Open Graph card from api/og-world.js.
 import * as THREE from './vendor/three.module.min.js';
-import { SUPPLY, CELL, POND_R, hash32, rng, stateOf, timeLeft, styleFor, animate, paceOf, layout, patchLayout, attrOf } from './world-data.js?v=20261201c';
+import { SUPPLY, CELL, POND_R, hash32, rng, stateOf, timeLeft, styleFor, animate, paceOf, layout, patchLayout, attrOf } from './world-data.js?v=20261201d';
 
 // Tunable constants — documented in WORLD.md. Keep these cheap so mid-range phones stay smooth.
 const CFG = {
@@ -1057,28 +1057,40 @@ function fadeLocalNearCam() {
   const c = W.camera.position;
   const y = (pl.body?.position.y || 0) + (pl.h || 1) * 0.4;
   const d = Math.hypot(c.x - W.pos.x, c.y - y, c.z - W.pos.y);
-  const a = d >= 3.15 ? 1 : d <= 0.95 ? 0 : smooth(0.95, 3.15, d);
+  // Your own Pocket never uses the close-camera fade — that path made seeds vanish
+  // into the soil or left only a shadow. The visitor can still fades so it cannot clip the lens.
+  const mine = !!pl.p;
+  const a = mine ? 1 : (d >= 3.15 ? 1 : d <= 0.95 ? 0 : smooth(0.95, 3.15, d));
   setProx(pl.mesh.material, a);
   if (pl.glow) pl.glow.material.opacity = (pl.glow.userData.baseOp ?? (pl.glow.userData.baseOp = pl.glow.material.opacity || 0.4)) * a;
+  let onScreen = true, ndcH = 1;
+  try {
+    const y0 = (pl.body?.position.y || 0);
+    const bot = new THREE.Vector3(W.pos.x, y0 + 0.05, W.pos.y);
+    const mid = new THREE.Vector3(W.pos.x, y0 + (pl.h || 1) * 0.45, W.pos.y);
+    const top = new THREE.Vector3(W.pos.x, y0 + (pl.h || 1) * 0.85, W.pos.y);
+    mid.project(W.camera); bot.project(W.camera); top.project(W.camera);
+    ndcH = Math.abs(top.y - bot.y);
+    onScreen = mid.z < 1 && mid.x > -1.08 && mid.x < 1.08 && mid.y > -0.9 && mid.y < 1.08;
+  } catch {}
+  const dug = typeof burrowing === 'function' && burrowing();
   if (pl.sh) {
-    // Same curve and cut as garden sprites, so a faded watering can (or Pocket)
-    // never leaves a lone oval on the grass. Also hide the shadow if the body
-    // is off the bottom of a short viewport (the can can sit under the frame).
     const shA = a * a;
-    let onScreen = true;
-    try {
-      const y0 = (pl.body?.position.y || 0);
-      const bot = new THREE.Vector3(W.pos.x, y0 + 0.05, W.pos.y);
-      const mid = new THREE.Vector3(W.pos.x, y0 + (pl.h || 1) * 0.45, W.pos.y);
-      const top = new THREE.Vector3(W.pos.x, y0 + (pl.h || 1) * 0.85, W.pos.y);
-      mid.project(W.camera); bot.project(W.camera); top.project(W.camera);
-      const ndcH = Math.abs(top.y - bot.y);
-      onScreen = mid.z < 1 && mid.x > -1.08 && mid.x < 1.08 && mid.y > -0.9 && mid.y < 1.08 && ndcH > 0.06;
-    } catch {}
-    const dug = typeof burrowing === 'function' && burrowing();
     const far = (W.distCur ?? W.dist ?? 0) >= 10;
     pl.sh.material.opacity = shA;
-    pl.sh.visible = !dug && !!pl.p && !far && shA >= 0.08 && onScreen && pl.root.visible !== false;
+    pl.sh.visible = !dug && !!pl.p && !far && shA >= 0.08 && onScreen && ndcH > 0.06 && pl.root.visible !== false;
+  }
+  if (pl.youRing) {
+    pl.youRing.visible = !dug && mine && pl.root.visible !== false;
+    const pulse = 1 + Math.sin((W.t || 0) * 3.2) * 0.06;
+    pl.youRing.scale.set(pulse, 1, pulse);
+  }
+  if (pl.billboard && pl.mesh && W.camera) {
+    try {
+      const dx = W.camera.position.x - W.pos.x, dz = W.camera.position.z - W.pos.y;
+      const parentY = (pl.face?.rotation.y || 0) + (pl.body?.rotation.y || 0);
+      pl.mesh.rotation.set(0, Math.atan2(dx, dz) - parentY, 0);
+    } catch {}
   }
 }
 // One dirt skin for the underground lid, pond wall and lip, so they read as one volume — no hard colour crease at the join.
@@ -1781,7 +1793,39 @@ function buildPockets() {
       const g = new THREE.InstancedBufferGeometry(); g.index = base.index.clone(); g.setAttribute('position', base.attributes.position.clone()); g.setAttribute('uv', base.attributes.uv.clone()); // own copies, so disposing one never frees the others
       const m = new THREE.Mesh(g, mat); m.frustumCulled = false; scene.add(m); W.meshes[s] = m;
     }
-    W.mound = new THREE.InstancedMesh(new THREE.SphereGeometry(0.5, 6, 2, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x6b4529, flatShading: true }), SUPPLY); W.mound.frustumCulled = false; scene.add(W.mound); W.moundIds = new Float32Array(SUPPLY);
+    W.moId = new Float32Array(SUPPLY); W.moPad = new Float32Array(SUPPLY); W.moH = new Float32Array(SUPPLY); W.moundIds = W.moId;
+    const moMat = new THREE.ShaderMaterial({
+      toneMapped: false,
+      uniforms: { uHide: W.common.uHide, uUnder: W.common.uUnder, uLight: W.common.uLight },
+      vertexShader: `uniform float uHide;
+attribute float iMoId; attribute float iMoPad; attribute float iMoH;
+varying float vFog; varying float vH; varying float vHide; varying float vLit;
+void main(){
+  vH = iMoH; vHide = abs(iMoId - uHide) < 0.5 ? 1. : 0.;
+  vLit = max(0.35, dot(normalize(normalMatrix * normal), vec3(0.25, 0.9, 0.3)));
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vec4 mvRoot = modelViewMatrix * vec4(0.0, 0.1, 0.0, 1.0);
+  vFog = -mvRoot.z - iMoPad;
+  gl_Position = projectionMatrix * mv;
+}`,
+      fragmentShader: `uniform float uUnder, uLight;
+varying float vFog; varying float vH; varying float vHide; varying float vLit;
+void main(){
+  if (vHide > 0.5) discard;
+  float near0 = uUnder > 0.5 ? 0.25 : (4.8 + vH * 0.7);
+  float near1 = uUnder > 0.5 ? 1.15 : (9.2 + vH * 1.15);
+  float fade = smoothstep(near0, near1, vFog);
+  fade *= fade;
+  if (fade < 0.08) discard;
+  vec3 col = vec3(0.42, 0.27, 0.16) * (0.55 + 0.45 * vLit) * max(uLight, 0.65);
+  gl_FragColor = vec4(col, 1.0);
+}`
+    });
+    const moGeo = new THREE.SphereGeometry(0.5, 6, 2, 0, Math.PI * 2, 0, Math.PI / 2);
+    moGeo.setAttribute('iMoId', new THREE.InstancedBufferAttribute(W.moId, 1));
+    moGeo.setAttribute('iMoPad', new THREE.InstancedBufferAttribute(W.moPad, 1));
+    moGeo.setAttribute('iMoH', new THREE.InstancedBufferAttribute(W.moH, 1));
+    W.mound = new THREE.InstancedMesh(moGeo, moMat, SUPPLY); W.mound.frustumCulled = false; scene.add(W.mound);
     W.shId = new Float32Array(SUPPLY); W.shH = new Float32Array(SUPPLY); W.shPad = new Float32Array(SUPPLY); W.shY = new Float32Array(SUPPLY);
     const shMat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, toneMapped: false,
@@ -1854,7 +1898,7 @@ void main(){
       T.set([tint[0], tint[1], tint[2], droop], i * 4); X.set([p.i, cell && cell[5] ? 1 : 0], i * 2);
       const entry = { x: q.x, z: q.z, r: live === 'seed' ? 0.38 : 0.5, id: p.i, seg: live, h, top: hover + h, ph, hover, bob, pocket: true, solid: live !== 'reveal' };
       W.pk.set(p.i, entry); const k = hkey(q.x, q.z); let arr = W.hashT.get(k); if (!arr) W.hashT.set(k, arr = []); arr.push(entry);
-      if (live === 'seed') { o.position.set(q.x, 0, q.z); o.scale.set(1.05, 0.5, 1.05); o.rotation.set(0, ph, 0); o.updateMatrix(); if (W.moundIds) W.moundIds[nm] = p.i; W.mound.setMatrixAt(nm++, o.matrix); }
+      if (live === 'seed') { o.position.set(q.x, 0, q.z); o.scale.set(1.05, 0.5, 1.05); o.rotation.set(0, ph, 0); o.updateMatrix(); if (W.moId) { W.moId[nm] = p.i; W.moPad[nm] = Math.max(w, h) * 0.55; W.moH[nm] = h; } W.mound.setMatrixAt(nm++, o.matrix); }
       const sh = live === 'reveal' ? 1.1 : live === 'seed' ? 1.2 : 1.35; o.position.set(q.x, 0.13, q.z); o.scale.set(sh, 1, sh * 0.8); o.rotation.set(0, 0, 0); o.updateMatrix(); W.shadow.setMatrixAt(ns, o.matrix);
       if (W.shId) { W.shId[ns] = p.i; W.shH[ns] = h; W.shPad[ns] = Math.max(w, h) * 0.55; W.shY[ns] = hover; }
       ns++;
@@ -1871,7 +1915,7 @@ void main(){
     g.instanceCount = written; mesh.visible = written > 0;
     if (at) { mesh.material.uniforms.uDay.value = at.d; mesh.material.uniforms.uNightTex.value = at.n; }
   }
-  W.mound.count = nm; W.mound.instanceMatrix.needsUpdate = true; W.shadow.count = ns; W.shadow.instanceMatrix.needsUpdate = true; W.drop.count = nd; W.drop.instanceMatrix.needsUpdate = true; syncHiddenMound();
+  W.mound.count = nm; W.mound.instanceMatrix.needsUpdate = true; if (W.mound.geometry.attributes.iMoId) { W.mound.geometry.attributes.iMoId.needsUpdate = true; W.mound.geometry.attributes.iMoPad.needsUpdate = true; W.mound.geometry.attributes.iMoH.needsUpdate = true; } W.shadow.count = ns; W.shadow.instanceMatrix.needsUpdate = true; W.drop.count = nd; W.drop.instanceMatrix.needsUpdate = true; syncHiddenMound();
   if (W.shadow?.geometry?.attributes?.iShId) {
     W.shadow.geometry.attributes.iShId.needsUpdate = true;
     W.shadow.geometry.attributes.iShH.needsUpdate = true;
@@ -1993,14 +2037,16 @@ function makePlayer(p) {
   if (heroTex) {
     const [x, y, cw, ch] = cell, sg = hit.sg, t = heroTex.clone();
     t.colorSpace = THREE.SRGBColorSpace; t.offset.set(0, 0); t.repeat.set(1, 1); t.needsUpdate = true; disp.push(t);
-    const k = SCALE[p.seg] * (p.seg === 'reveal' ? 1.25 : 1.3); h = ch * k;
+    let k = SCALE[p.seg] * (p.seg === 'reveal' ? 1.25 : 1.3);
+    if (p.seg === 'seed') k = Math.max(k, 0.1);
+    h = Math.max(ch * k, p.seg === 'seed' ? 1.25 : 1.1);
     const g = new THREE.PlaneGeometry(1, 1); g.translate(0, 0.5, 0);
     const u0 = (x + 0.02) / sg.w, v0 = 1 - (y + ch - 0.02) / sg.h, uw = (cw - 0.04) / sg.w, vh = (ch - 0.04) / sg.h;
     const uv = g.attributes.uv;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, u0 + uv.getX(i) * uw, v0 + uv.getY(i) * vh);
     uv.needsUpdate = true;
-    const tint = TINT[stateOf(p).k] || [1, 1, 1]; const mat = withProx(new THREE.MeshBasicMaterial({ map: t, alphaTest: 0.5, side: THREE.DoubleSide, color: new THREE.Color().setRGB(tint[0], tint[1], tint[2]) })); disp.push(g, mat);
-    mesh = new THREE.Mesh(g, mat); mesh.scale.set(cw * k, h, 1);
+    const tint = TINT[stateOf(p).k] || [1, 1, 1]; const mat = new THREE.MeshBasicMaterial({ map: t, alphaTest: 0.08, transparent: true, side: THREE.DoubleSide, depthTest: false, depthWrite: false, color: new THREE.Color().setRGB(tint[0], tint[1], tint[2]) }); disp.push(g, mat);
+    mesh = new THREE.Mesh(g, mat); mesh.scale.set(Math.max(cw * k, 1.15), h, 1); mesh.renderOrder = 8; mesh.frustumCulled = false;
   } else if (p) {
     const col = p.seg === 'reveal' ? 0xe6e2ff : p.seg === 'plant' ? 0x6cc04a : 0x9a6a3e;
     const g = p.seg === 'reveal'
@@ -2008,7 +2054,7 @@ function makePlayer(p) {
       : p.seg === 'plant'
       ? merge([{ g: new THREE.CylinderGeometry(0.06, 0.08, 0.36, 5), c: 0x6a4a28, m: M4(0, 0.18, 0) }, { g: new THREE.ConeGeometry(0.44, 0.78, 5), c: col, m: M4(0, 0.72, 0) }])
       : merge([{ g: new THREE.OctahedronGeometry(0.28, 0), c: col, m: M4(0, 0.28, 0) }, { g: new THREE.ConeGeometry(0.16, 0.22, 4), c: 0x7a5a3c, m: M4(0, 0.52, 0) }]);
-    const mat = withProx(lam()); disp.push(g, mat); mesh = new THREE.Mesh(g, mat); h = p.seg === 'seed' ? 0.7 : 1.1;
+    const mat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, depthTest: false, depthWrite: false }); disp.push(g, mat); mesh = new THREE.Mesh(g, mat); mesh.renderOrder = 8; mesh.frustumCulled = false; h = p.seg === 'seed' ? 1.35 : 1.4; if (p.seg === 'seed') mesh.scale.setScalar(1.7);
   } else { // visitor: a little watering can
     const spout = new THREE.Matrix4().makeRotationZ(-0.9); spout.setPosition(0.62, 0.62, 0);
     const g = merge([{ g: new THREE.CylinderGeometry(0.42, 0.48, 0.7, 10), c: 0x4fb3a6, m: M4(0, 0.35, 0) }, { g: new THREE.CylinderGeometry(0.05, 0.09, 0.75, 6), c: 0x3f9488, m: spout }, { g: new THREE.TorusGeometry(0.26, 0.05, 5, 10, Math.PI), c: 0x3f9488, m: M4(-0.05, 0.72, 0) }, { g: new THREE.CylinderGeometry(0.43, 0.43, 0.06, 10), c: 0x6fd0c2, m: M4(0, 0.72, 0) }]);
@@ -2021,8 +2067,14 @@ function makePlayer(p) {
   if (style.mode === 'float') { const gm = new THREE.SpriteMaterial({ map: W.glowTex, color: new THREE.Color(style.trail || '#cfd6ff'), transparent: true, opacity: style.glow ? 0.7 : 0.4, depthWrite: false, blending: THREE.AdditiveBlending }); glow = new THREE.Sprite(gm); glow.scale.set(h * 1.6, h * 1.6, 1); glow.renderOrder = 2; body.add(glow); disp.push(gm); }
   const shW = p ? 1.3 : 0.7, shD = p ? 1.1 : 0.55;
   const shM = new THREE.MeshBasicMaterial({ map: W.shadowTex, transparent: true, depthWrite: false }), shG = new THREE.PlaneGeometry(shW, shD).rotateX(-Math.PI / 2), sh = new THREE.Mesh(shG, shM); sh.position.y = 0.14; sh.renderOrder = 1; root.add(sh); disp.push(shM, shG);
+  let youRing = null;
+  if (p) {
+    const rm = new THREE.MeshBasicMaterial({ color: 0xffe187, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide });
+    youRing = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.58, 24).rotateX(-Math.PI / 2), rm);
+    youRing.position.y = 0.16; youRing.renderOrder = 5; root.add(youRing); disp.push(rm, youRing.geometry);
+  }
   W.scene.add(root);
-  W.player = { root, face, body, mesh, h, pivotC, style, glow, sh, p, a: { ph: 0, dist: 0, spin: 0, roll: 0, face: 1, inWater: false }, m: 0, dispose: () => disp.forEach((d) => d.dispose()) };
+  W.player = { root, face, body, mesh, h, pivotC, style, glow, sh, youRing, billboard: !!heroTex, p, a: { ph: 0, dist: 0, spin: 0, roll: 0, face: 1, inWater: false }, m: 0, dispose: () => disp.forEach((d) => d.dispose()) };
 }
 function applyHeroCam() {
   if (!W) return;
@@ -2876,10 +2928,13 @@ function updateLabels() {
   const box = $('.wd-labels', W.root); if (!W.pk || W.mode === 'form' || burrowing()) { if (box) box.innerHTML = ''; W.lab = []; W.labKey = burrowing() ? 'under' : ''; return; }
   const cand = []; near(W.pos.x, W.pos.y, (c) => { if (!c.pocket || c.id === W.pid) return; const d = Math.hypot(c.x - W.pos.x, c.z - W.pos.y); if (d < 4.2) cand.push([d, c]); });
   cand.sort((a, b) => a[0] - b[0]); const show = cand.slice(0, 3).map(([, c]) => c); const he = W.hi > 0 && W.pk.get(W.hi); if (he && !show.includes(he)) show.push(he);
-  const key = show.map((c) => c.id).join(',') + (W.rarity ? 'R' : '');
-  if (key !== W.labKey) { W.labKey = key; box.innerHTML = ''; W.lab = show.map((c) => { const p = W.app.byId().get(c.id), st = stateOf(p), rar = rarityOf(p), b = document.createElement('button'); b.className = 'wd-lab s-' + c.seg + (st.k === 'wilting' || st.k === 'withered' ? ' wilt' : st.k === 'fading' ? ' fade' : '') + (W.rarity && rar ? ' ' + rarityClass(rar) : ''); b.dataset.id = c.id; b.type = 'button'; b.textContent = W.rarity && rar ? labelText(p) + ' · ' + rar : labelText(p); box.appendChild(b); return { el: b, c }; }); }
+  if (W.pid && W.player?.p) show.unshift({ id: W.pid, x: W.pos.x, z: W.pos.y, hover: (W.player.body?.position.y || 0), h: (W.player.h || 1), bob: 0, ph: 0, seg: W.player.p.seg, you: true });
+  const key = show.map((c) => c.id + (c.you ? 'Y' : '')).join(',') + (W.rarity ? 'R' : '');
+  if (key !== W.labKey) { W.labKey = key; box.innerHTML = ''; W.lab = show.map((c) => { const p = W.app.byId().get(c.id), st = stateOf(p), rar = rarityOf(p), b = document.createElement('button'); b.className = 'wd-lab s-' + c.seg + (c.you ? ' you' : '') + (st.k === 'wilting' || st.k === 'withered' ? ' wilt' : st.k === 'fading' ? ' fade' : '') + (W.rarity && rar ? ' ' + rarityClass(rar) : ''); b.dataset.id = c.id; b.type = 'button'; b.textContent = c.you ? ('You · ' + labelText(p)) : (W.rarity && rar ? labelText(p) + ' · ' + rar : labelText(p)); box.appendChild(b); return { el: b, c }; }); }
   const { pad, boxes, w: sw, h: sh } = labelSafe();
-  for (const { el, c } of W.lab || []) {
+  for (const item of W.lab || []) {
+    const { el, c } = item;
+    if (c.you && W.player) { c.x = W.pos.x; c.z = W.pos.y; c.hover = (W.player.body?.position.y || 0); c.h = (W.player.h || 1); }
     const wy = c.hover + c.h + 0.35 + (c.bob ? Math.sin(W.t * 1.2 + c.ph) * c.bob * W.motion : 0);
     V.set(c.x, wy, c.z); V.applyMatrix4(W.camera.matrixWorldInverse);
     if (V.z > -0.2) { el.style.display = 'none'; continue; }
@@ -3283,7 +3338,7 @@ function tickAutoQuality() {
 function installDebugHooks() {
   if (!W || W._hooks) return; W._hooks = true;
             window.__worldGo = (x, z) => { if (!W || W.failed) return; W.travel = null; W.sit = null; W.idle = 0; W.pos.set(x, z); W.vel.set(0, 0); collide(); if (W.player?.style?.mode === 'float') { W.depth = 0; W.hover = clearanceAt(W.pos.x, W.pos.y, 0); } else if (isSeed()) { W.hover = 0; if (burrowing() && pondDist() < POND_R + 0.8) W.depth = 0; } else { W.depth = 0; W.hover = 0; } snapCam(); applyUnderLook(); updatePlot(); };
-      window.__worldDig = (d) => { if (!isSeed()) return; W.burrowArmed = true; W.depth = clamp(d == null ? BURROW_MAX : d, 0, BURROW_MAX); collide(); applyUnderLook(); snapCam(); refreshYou(); return { depth: W.depth, under: burrowing() }; };
+      window.__worldDig = (d) => { if (!isSeed()) return; W.depth = clamp(d == null ? BURROW_MAX : d, 0, BURROW_MAX); if (W.depth <= 0.05) { W.depth = 0; W.burrowArmed = false; W.keys.delete('c'); W.keys.delete('z'); if ((W.flyHold || 0) < 0) W.flyHold = 0; } else W.burrowArmed = true; collide(); applyUnderLook(); snapCam(); refreshYou(); return { depth: W.depth, under: burrowing() }; };
       window.__worldSky = (mode) => { if (!W || W.failed) return; W.skyMode = mode === 'night' || mode === 'day' || mode === 'auto' ? mode : 'auto'; updateSky(true); return { sky: W.skyMode, night: W.night }; };
       window.__worldCam = (yaw, pitch, dist) => { if (!W) return; if (yaw!=null) W.yaw = yaw; if (pitch!=null) W.pitch = pitch; if (dist!=null) W.dist = clampZoom(dist); snapCam(); };
       window.__worldPretty = () => { if (!W) return; W._pretty = true; W.lowFx = false; };
@@ -3297,6 +3352,65 @@ function installDebugHooks() {
       window.__worldPlace = (x, z, yaw) => { if (!W || W.mode === 'form') return null; W.travel = null; W.sit = null; W.pos.set(+x, +z); W.vel.set(0, 0); W.idle = 0; if (yaw != null && Number.isFinite(+yaw)) W.yaw = +yaw; try { snapCam(); } catch {} return { x: +W.pos.x.toFixed(2), z: +W.pos.y.toFixed(2), yaw: +W.yaw.toFixed(3) }; };
       window.__worldHold = (keys) => { if (!W) return []; W.keys.clear(); for (const k of (keys || [])) W.keys.add(String(k).toLowerCase()); return [...W.keys]; };
       window.__worldSkyZone = () => ({ hour: skyHour() });
+      window.__worldYouVisible = () => {
+        const pl = W.player; if (!pl?.mesh || !W.camera) return { ok: false, reason: 'no-player' };
+        const y0 = (pl.body?.position.y || 0);
+        const mid = new THREE.Vector3(W.pos.x, y0 + (pl.h || 1) * 0.45, W.pos.y);
+        mid.project(W.camera);
+        const top = new THREE.Vector3(W.pos.x, y0 + (pl.h || 1) * 0.85, W.pos.y);
+        const bot = new THREE.Vector3(W.pos.x, y0 + 0.05, W.pos.y);
+        top.project(W.camera); bot.project(W.camera);
+        const ndcH = Math.abs(top.y - bot.y);
+        const inFront = Number.isFinite(mid.z) && mid.z < 1.25 && mid.z > -1.25;
+        const midIn = mid.x > -1.35 && mid.x < 1.35 && mid.y > -1.4 && mid.y < 1.4;
+        const botIn = bot.z < 1.25 && bot.x > -1.35 && bot.x < 1.35 && bot.y > -1.5 && bot.y < 1.5;
+        const onScreen = (inFront || botIn || ndcH > 0.12) && (midIn || botIn || ndcH > 0.12);
+        const prox = pl.mesh.material?.userData?.uProx?.value ?? 1;
+        const tag = !!document.querySelector('.wd-lab.you');
+        const dug = typeof burrowing === 'function' && burrowing();
+        const ok = !!pl.p && pl.root.visible !== false && pl.mesh.visible !== false && prox >= 0.99 && (dug || tag || (onScreen && ndcH > 0.03) || ndcH > 0.12);
+        return { ok, pid: W.pid, prox, onScreen, ndcH, tag, ring: !!pl.youRing?.visible, dug, h: pl.h, mode: W.mode };
+      };
+      window.__worldGroundAudit = () => {
+        const hideId = W.common?.uHide?.value ?? W.pid ?? -1;
+        const under = W.common?.uUnder?.value > 0.5;
+        const inv = W.camera.matrixWorldInverse;
+        const v = new THREE.Vector3();
+        const fadeOf = (x, hover, pad, h) => {
+          v.set(x, hover, 0);
+          // z is world z — W.pos uses y for z, mounds sit at world z
+        };
+        const stray = [];
+        const n = W.mound?.count || 0;
+        for (let i = 0; i < n; i++) {
+          const id = W.moId ? W.moId[i] : W.moundIds?.[i];
+          if (id == null || id === hideId) continue;
+          const pad = W.moPad ? W.moPad[i] : Math.max(W.pk.get(id)?.h || 0.8, 0.5) * 0.55;
+          const h = W.moH ? W.moH[i] : (W.pk.get(id)?.h || 0.8);
+          const q = W.L?.pos.get(id); if (!q) continue;
+          v.set(q.x, 0.1, q.z).applyMatrix4(inv);
+          const vFog = -v.z - pad;
+          const near0 = under ? 0.25 : (4.8 + h * 0.7);
+          const near1 = under ? 1.15 : (9.2 + h * 1.15);
+          let fade = Math.min(1, Math.max(0, (vFog - near0) / Math.max(near1 - near0, 1e-4)));
+          fade = fade * fade * (3 - 2 * fade); // smoothstep
+          fade *= fade;
+          if (fade >= 0.08) {
+            // owner sprite should also be visible; if the sprite would be discarded, this mound is a stray
+            const sp = W.pk.get(id);
+            const spad = sp ? Math.max(sp.h || 0, 0.5) * 0.55 : pad;
+            const sh = sp?.h || h;
+            v.set(q.x, sp?.hover || 0.1, q.z).applyMatrix4(inv);
+            const sFog = -v.z - spad;
+            const s0 = under ? 0.25 : (4.8 + sh * 0.7);
+            const s1 = under ? 1.15 : (9.2 + sh * 1.15);
+            let sf = Math.min(1, Math.max(0, (sFog - s0) / Math.max(s1 - s0, 1e-4)));
+            sf = sf * sf * (3 - 2 * sf); sf *= sf;
+            if (sf < 0.08) stray.push({ id, typ: 'mound', fade, sprite: sf });
+          }
+        }
+        return { strayN: stray.length, stray: stray.slice(0, 20), mounds: n, hideId };
+      };
       window.__worldIntro = (on) => { try { if (on === false) { localStorage.setItem('world:intro', '1'); finishIntro(true); return false; } localStorage.removeItem('world:intro'); } catch {} startIntro(); return !!W.intro; };
       window.__worldTour = (on) => { if (on === false) { finishTour(true); return false; } startTour(); return !!W.tour; };
       window.__worldCine = (on) => { setCine(on !== false); return !!W.cine; };

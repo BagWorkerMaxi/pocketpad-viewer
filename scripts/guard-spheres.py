@@ -97,6 +97,51 @@ async def scan_fade_lockstep(page):
                 print(f'OK  {name} midfade={(rec or {}).get("midfadeN")} shadows={(blobs or {}).get("shadows")}')
     await ev(page, '() => window.__worldHour(14)')
 
+
+async def scan_ground_and_you(page):
+    """Day+night, low and high cameras, several Pocket types (incl. seed).
+    Fail if a dirt mound is visible after its sprite is gone, or if your own
+    Pocket avatar is faded / off-screen / missing its tag at a normal look."""
+    sample = [2247, 2208, 1889, 1, 278]
+    poses = [(0.32, 6.5, 0.4, 'low'), (0.55, 8, 0.3, 'mid'), (0.85, 16, 0.2, 'high')]
+    for pid in sample:
+        await goto_pid(page, pid)
+        for sky, hour in (('day', 14), ('night', 21)):
+            await ev(page, f'() => window.__worldHour({hour})')
+            await asyncio.sleep(0.2)
+            for pitch, dist, yaw, pname in poses:
+                await ev(page, f'() => window.__worldLook({pitch}, {dist}, {yaw})')
+                await asyncio.sleep(0.08)
+                you = await ev(page, '() => window.__worldYouVisible && window.__worldYouVisible()')
+                ground = await ev(page, '() => window.__worldGroundAudit && window.__worldGroundAudit()')
+                name = f'you-{pid}-{sky}-{pname}'
+                stray = (ground or {}).get('strayN') or 0
+                ok_you = bool((you or {}).get('ok'))
+                if stray or not ok_you:
+                    report['ok'] = False
+                    report['scans'].append({'label': name, 'fail': True, 'you': you, 'ground': ground})
+                    print('FAIL', name, 'you', you, 'stray', stray, (ground or {}).get('stray'))
+                else:
+                    print(f'OK  {name} stray=0 you={you.get("ndcH") if you else None}')
+            # burrow/surface if this is a seed
+            is_seed = await ev(page, '() => !!window.__world.seed')
+            if is_seed:
+                await ev(page, '() => { window.__worldLook(0.4, 7, 0.3); window.__worldDig(2.4); }')
+                await asyncio.sleep(0.3)
+                dug = await ev(page, '() => window.__worldYouVisible && window.__worldYouVisible()')
+                mole = await ev(page, '() => ({ under: window.__world.under, depth: window.__world.depth })')
+                await ev(page, '() => window.__worldDig(0)')
+                await asyncio.sleep(0.35)
+                after = await ev(page, '() => { const you = window.__worldYouVisible && window.__worldYouVisible(); const ground = window.__worldGroundAudit && window.__worldGroundAudit(); return { you, ground, under: !!(you && you.dug) }; }')
+                name = f'burrow-{pid}'
+                if after.get('under') or (after.get('ground') or {}).get('strayN') or not (after.get('you') or {}).get('ok'):
+                    report['ok'] = False
+                    report['scans'].append({'label': name, 'fail': True, 'dug': dug, 'after': after, 'mole': mole})
+                    print('FAIL', name, after)
+                else:
+                    print(f'OK  {name} surfaced stray={(after.get("ground") or {}).get("strayN")}')
+    await ev(page, '() => window.__worldHour(14)')
+
 async def shot(page, name):
     if SCAN_ONLY:
         print('SKIP SHOT', name)
@@ -160,6 +205,7 @@ async def main():
         await ev(page, '() => { window.__worldHour(14); }')
 
         await scan_fade_lockstep(page)
+        await scan_ground_and_you(page)
 
         # must-check 25: visit, scan blobs/spheres, no shots for each (too many) except first/last
         for i, pid in enumerate(MUST):

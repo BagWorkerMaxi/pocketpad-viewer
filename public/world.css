@@ -36,6 +36,7 @@ body.wd-on{overflow:hidden}
 .wd-lab{position:absolute;left:0;top:0;pointer-events:auto;border:0;border-radius:99px;padding:5px 10px;background:rgba(255,255,255,.95);color:#1d2a16;font:700 clamp(12px,.75rem,15px)/1.15 var(--sans);white-space:nowrap;box-shadow:0 4px 14px -6px rgba(0,0,0,.5);cursor:pointer;will-change:transform;max-width:min(60vw,calc(100% - 24px));overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}
 .wd-lab.s-reveal{background:rgba(236,232,255,.95);color:#3b3270}
 .wd-lab.s-seed{background:rgba(250,238,220,.95);color:#5a3c22}
+.wd-lab.you{background:rgba(255,249,220,.98);color:#1d2a16;box-shadow:0 0 0 2px #ffd76a,0 4px 14px -6px rgba(0,0,0,.5);font-weight:800}
 .wd-lab.fade{background:rgba(255,236,196,.95);color:#6a4a12}
 .wd-lab.wilt{background:rgba(255,220,196,.95);color:#7a3214}
 .wd-joy{position:absolute;left:calc(80px + env(safe-area-inset-left));top:calc(100% - 110px - env(safe-area-inset-bottom));width:112px;height:112px;margin:-56px 0 0 -56px;border-radius:50%;background:rgba(255,255,255,.18);border:2px solid rgba(255,255,255,.55);z-index:3;pointer-events:none;display:none;place-items:center}
