@@ -1066,8 +1066,23 @@ function fadeLocalNearCam() {
   setProx(pl.mesh.material, a);
   if (pl.glow) pl.glow.material.opacity = (pl.glow.userData.baseOp ?? (pl.glow.userData.baseOp = pl.glow.material.opacity || 0.4)) * a;
   if (pl.sh) {
-    pl.sh.material.opacity = a;
-    pl.sh.visible = a >= 0.03 && pl.root.visible !== false;
+    // Same curve and cut as garden sprites, so a faded watering can (or Pocket)
+    // never leaves a lone oval on the grass. Also hide the shadow if the body
+    // is off the bottom of a short viewport (the can can sit under the frame).
+    const shA = a * a;
+    let onScreen = true;
+    try {
+      const y0 = (pl.body?.position.y || 0);
+      const bot = new THREE.Vector3(W.pos.x, y0 + 0.05, W.pos.y);
+      const mid = new THREE.Vector3(W.pos.x, y0 + (pl.h || 1) * 0.45, W.pos.y);
+      const top = new THREE.Vector3(W.pos.x, y0 + (pl.h || 1) * 0.85, W.pos.y);
+      mid.project(W.camera); bot.project(W.camera); top.project(W.camera);
+      const ndcH = Math.abs(top.y - bot.y);
+      onScreen = mid.z < 1 && mid.x > -1.08 && mid.x < 1.08 && mid.y > -0.9 && mid.y < 1.08 && ndcH > 0.035;
+    } catch {}
+    const dug = typeof burrowing === 'function' && burrowing();
+    pl.sh.material.opacity = shA;
+    pl.sh.visible = !dug && !!pl.p && shA >= 0.08 && onScreen && pl.root.visible !== false;
   }
 }
 // One dirt skin for the underground lid, pond wall and lip, so they read as one volume — no hard colour crease at the join.
@@ -1754,7 +1769,7 @@ void main(){
   float near1 = uUnder > 0.5 ? 1.15 : (9.2 + vH * 1.15);
   float fade = smoothstep(near0, near1, vFog);
   fade *= fade;
-  if (fade < 0.03) discard;
+  if (fade < 0.08) discard;
   c.rgb *= vTint * (nt ? 1. : uLight);
   c.rgb += vHi * vec3(0.28, 0.24, 0.08) * (0.55 + 0.45 * sin(uTime * 6.));
   vec3 rgb = mix(c.rgb, uFog, worldFog(vFog, uFogNear, uFogFar));
@@ -1771,18 +1786,19 @@ function buildPockets() {
       const m = new THREE.Mesh(g, mat); m.frustumCulled = false; scene.add(m); W.meshes[s] = m;
     }
     W.mound = new THREE.InstancedMesh(new THREE.SphereGeometry(0.5, 6, 2, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x6b4529, flatShading: true }), SUPPLY); W.mound.frustumCulled = false; scene.add(W.mound);
-    W.shId = new Float32Array(SUPPLY); W.shH = new Float32Array(SUPPLY);
+    W.shId = new Float32Array(SUPPLY); W.shH = new Float32Array(SUPPLY); W.shPad = new Float32Array(SUPPLY); W.shY = new Float32Array(SUPPLY);
     const shMat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, toneMapped: false,
       uniforms: { uMap: { value: W.shadowTex }, uHide: W.common.uHide, uUnder: W.common.uUnder },
       vertexShader: `uniform float uHide;
-attribute float iShId; attribute float iShH;
+attribute float iShId; attribute float iShH; attribute float iShPad; attribute float iShY;
 varying vec2 vUv; varying float vFog; varying float vH; varying float vHide;
 void main(){
   vUv = uv; vH = iShH; vHide = abs(iShId - uHide) < 0.5 ? 1. : 0.;
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  vec4 mvRoot = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-  vFog = -mvRoot.z;
+  // Same fade origin and size pad as the sprite, so a shadow never outlives its plant.
+  vec4 mvRoot = modelViewMatrix * vec4(0.0, iShY - 0.13, 0.0, 1.0);
+  vFog = -mvRoot.z - iShPad;
   gl_Position = projectionMatrix * mv;
 }`,
       fragmentShader: `uniform sampler2D uMap; uniform float uUnder;
@@ -1793,16 +1809,18 @@ void main(){
   float near1 = uUnder > 0.5 ? 1.15 : (9.2 + vH * 1.15);
   float fade = smoothstep(near0, near1, vFog);
   fade *= fade;
-  if (fade < 0.03) discard;
+  if (fade < 0.08) discard;
   vec4 c = texture2D(uMap, vUv);
   float a = c.a * fade;
-  if (a < 0.02) discard;
+  if (a < 0.04) discard;
   gl_FragColor = vec4(c.rgb, a);
 }`
     });
     const shGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
     shGeo.setAttribute('iShId', new THREE.InstancedBufferAttribute(W.shId, 1));
     shGeo.setAttribute('iShH', new THREE.InstancedBufferAttribute(W.shH, 1));
+    shGeo.setAttribute('iShPad', new THREE.InstancedBufferAttribute(W.shPad, 1));
+    shGeo.setAttribute('iShY', new THREE.InstancedBufferAttribute(W.shY, 1));
     W.shadow = new THREE.InstancedMesh(shGeo, shMat, SUPPLY); W.shadow.frustumCulled = false; W.shadow.renderOrder = 1; scene.add(W.shadow);
     W.drop = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.16, 0), new THREE.MeshLambertMaterial({ color: 0x59b8ff, emissive: 0x1a5aa0 }), SUPPLY); W.drop.frustumCulled = false; scene.add(W.drop);
   }
@@ -1842,7 +1860,7 @@ void main(){
       W.pk.set(p.i, entry); const k = hkey(q.x, q.z); let arr = W.hashT.get(k); if (!arr) W.hashT.set(k, arr = []); arr.push(entry);
       if (live === 'seed') { o.position.set(q.x, 0, q.z); o.scale.set(1.05, 0.5, 1.05); o.rotation.set(0, ph, 0); o.updateMatrix(); W.mound.setMatrixAt(nm++, o.matrix); }
       const sh = live === 'reveal' ? 1.1 : live === 'seed' ? 1.2 : 1.35; o.position.set(q.x, 0.13, q.z); o.scale.set(sh, 1, sh * 0.8); o.rotation.set(0, 0, 0); o.updateMatrix(); W.shadow.setMatrixAt(ns, o.matrix);
-      if (W.shId) { W.shId[ns] = p.i; W.shH[ns] = h; }
+      if (W.shId) { W.shId[ns] = p.i; W.shH[ns] = h; W.shPad[ns] = Math.max(w, h) * 0.55; W.shY[ns] = hover; }
       ns++;
       if (st.k === 'wilting') { o.position.set(q.x, hover + h + 0.4, q.z); o.scale.set(1, 1.5, 1); o.updateMatrix(); W.drop.setMatrixAt(nd++, o.matrix); }
       written++;
@@ -1858,7 +1876,12 @@ void main(){
     if (at) { mesh.material.uniforms.uDay.value = at.d; mesh.material.uniforms.uNightTex.value = at.n; }
   }
   W.mound.count = nm; W.mound.instanceMatrix.needsUpdate = true; W.shadow.count = ns; W.shadow.instanceMatrix.needsUpdate = true; W.drop.count = nd; W.drop.instanceMatrix.needsUpdate = true;
-  if (W.shadow?.geometry?.attributes?.iShId) { W.shadow.geometry.attributes.iShId.needsUpdate = true; W.shadow.geometry.attributes.iShH.needsUpdate = true; }
+  if (W.shadow?.geometry?.attributes?.iShId) {
+    W.shadow.geometry.attributes.iShId.needsUpdate = true;
+    W.shadow.geometry.attributes.iShH.needsUpdate = true;
+    if (W.shadow.geometry.attributes.iShPad) W.shadow.geometry.attributes.iShPad.needsUpdate = true;
+    if (W.shadow.geometry.attributes.iShY) W.shadow.geometry.attributes.iShY.needsUpdate = true;
+  }
 }
 
 // ---------------- the roaming Pocket ----------------
@@ -1978,14 +2001,15 @@ function makePlayer(p) {
   } else { // visitor: a little watering can
     const spout = new THREE.Matrix4().makeRotationZ(-0.9); spout.setPosition(0.62, 0.62, 0);
     const g = merge([{ g: new THREE.CylinderGeometry(0.42, 0.48, 0.7, 10), c: 0x4fb3a6, m: M4(0, 0.35, 0) }, { g: new THREE.CylinderGeometry(0.05, 0.09, 0.75, 6), c: 0x3f9488, m: spout }, { g: new THREE.TorusGeometry(0.26, 0.05, 5, 10, Math.PI), c: 0x3f9488, m: M4(-0.05, 0.72, 0) }, { g: new THREE.CylinderGeometry(0.43, 0.43, 0.06, 10), c: 0x6fd0c2, m: M4(0, 0.72, 0) }]);
-    const mat = withProx(lam()); disp.push(g, mat); mesh = new THREE.Mesh(g, mat); h = 1.0;
+    const mat = withProx(new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, depthTest: false })); disp.push(g, mat); mesh = new THREE.Mesh(g, mat); mesh.renderOrder = 3; h = 1.0;
   }
   const pivotC = style.mode === 'float' || style.key === 'roll' || style.key === 'tumble';
   if (pivotC) mesh.position.y -= h / 2;
   body.add(mesh);
   let glow = null;
   if (style.mode === 'float') { const gm = new THREE.SpriteMaterial({ map: W.glowTex, color: new THREE.Color(style.trail || '#cfd6ff'), transparent: true, opacity: style.glow ? 0.7 : 0.4, depthWrite: false, blending: THREE.AdditiveBlending }); glow = new THREE.Sprite(gm); glow.scale.set(h * 1.6, h * 1.6, 1); glow.renderOrder = 2; body.add(glow); disp.push(gm); }
-  const shM = new THREE.MeshBasicMaterial({ map: W.shadowTex, transparent: true, depthWrite: false }), shG = new THREE.PlaneGeometry(1.3, 1.1).rotateX(-Math.PI / 2), sh = new THREE.Mesh(shG, shM); sh.position.y = 0.14; sh.renderOrder = 1; root.add(sh); disp.push(shM, shG);
+  const shW = p ? 1.3 : 0.7, shD = p ? 1.1 : 0.55;
+  const shM = new THREE.MeshBasicMaterial({ map: W.shadowTex, transparent: true, depthWrite: false }), shG = new THREE.PlaneGeometry(shW, shD).rotateX(-Math.PI / 2), sh = new THREE.Mesh(shG, shM); sh.position.y = 0.14; sh.renderOrder = 1; root.add(sh); disp.push(shM, shG);
   W.scene.add(root);
   W.player = { root, face, body, mesh, h, pivotC, style, glow, sh, p, a: { ph: 0, dist: 0, spin: 0, roll: 0, face: 1, inWater: false }, m: 0, dispose: () => disp.forEach((d) => d.dispose()) };
 }
@@ -3440,6 +3464,59 @@ function installDebugHooks() {
       window.__worldShowThirst = () => { showThirstList(); return !($('.wd-thirst', W.root)?.hidden); };
       window.__worldFindMenu = (on) => { findMenu(on !== false); return !($('.wd-find-menu', W.root)?.hidden); };
       window.__worldClosePops = () => { closePhotoPreview(); closeThirst(); closeOverview(); closeSheet(); findMenu(false); hideSuggest(); if (W.tour) finishTour(true); const h = $('.wd-help', W.root); if (h) h.classList.add('gone'); W.root?.classList.add('hint-gone'); };
+
+      window.__worldFadeAudit = () => {
+        if (!W?.camera || !W.shadow) return { error: 'no world' };
+        const cam = W.camera, hideId = W.common?.uHide?.value ?? W.pid ?? -1;
+        const under = (W.common?.uUnder?.value || 0) > 0.5;
+        const inv = cam.matrixWorldInverse;
+        const v = new THREE.Vector3();
+        const viewZ = (x, y, z) => { v.set(x, y, z).applyMatrix4(inv); return -v.z; };
+        const fadeAt = (depth, vH, pad) => {
+          const vFog = depth - pad;
+          const near0 = under ? 0.25 : (4.8 + vH * 0.7);
+          const near1 = under ? 1.15 : (9.2 + vH * 1.15);
+          let t = Math.max(0, Math.min(1, (vFog - near0) / Math.max(near1 - near0, 0.001)));
+          t = t * t * (3 - 2 * t);
+          return t * t;
+        };
+        const mismatches = [], midfade = [];
+        const byId = W.app.byId();
+        const sh = W.shadow, shN = sh.count || 0, shIds = sh.geometry.attributes.iShId, shHs = sh.geometry.attributes.iShH;
+        for (let i = 0; i < shN; i++) {
+          const id = shIds ? shIds.getX(i) : null;
+          if (id != null && Math.abs(id - hideId) < 0.5) continue;
+          let instH = shHs ? shHs.getX(i) : 1, instW = instH, instPos = null, hover = 0;
+          for (const s of ['seed', 'plant', 'reveal']) {
+            const mesh = W.meshes?.[s], Xx = mesh?.geometry?.attributes?.iMisc, Ss = mesh?.geometry?.attributes?.iSize, Pp = mesh?.geometry?.attributes?.iPos, Aa = mesh?.geometry?.attributes?.iAnim;
+            const nn = mesh?.visible ? (mesh.geometry.instanceCount || 0) : 0;
+            if (!Xx) continue;
+            for (let j = 0; j < nn; j++) {
+              if (Math.abs(Xx.getX(j) - id) < 0.5) {
+                instH = Ss.getY(j); instW = Ss.getX(j);
+                instPos = [Pp.getX(j), Pp.getY(j), Pp.getZ(j)];
+                hover = Aa ? Aa.getZ(j) : 0;
+                break;
+              }
+            }
+            if (instPos) break;
+          }
+          if (!instPos) { mismatches.push({ id, reason: 'no-sprite' }); continue; }
+          const pad = Math.max(instW, instH) * 0.55;
+          const depthS = viewZ(instPos[0], hover, instPos[2]);
+          const depthSh = viewZ(instPos[0], 0.13, instPos[2]);
+          const shPadAttr = W.shadow.geometry.attributes.iShPad;
+          const shYAttr = W.shadow.geometry.attributes.iShY;
+          const livePad = shPadAttr ? shPadAttr.getX(i) : 0;
+          const liveY = shYAttr ? shYAttr.getX(i) : 0.13;
+          const depthLive = viewZ(instPos[0], liveY, instPos[2]);
+          const fs = fadeAt(depthS, instH, pad);
+          const fsh = fadeAt(depthLive, instH, livePad);
+          if (fs < 0.08 && fsh >= 0.08) mismatches.push({ id, reason: 'shadow-visible-sprite-gone', fs: +fs.toFixed(4), fsh: +fsh.toFixed(4), depthS: +depthS.toFixed(2), depthSh: +depthLive.toFixed(2), h: +instH.toFixed(2), pad: +pad.toFixed(2), livePad: +livePad.toFixed(2), x: +instPos[0].toFixed(2), z: +instPos[2].toFixed(2) });
+          else if (fs > 0.08 && fs < 0.65) midfade.push({ id, fs: +fs.toFixed(3), fsh: +fsh.toFixed(3), h: +instH.toFixed(2), x: +instPos[0].toFixed(2), z: +instPos[2].toFixed(2) });
+        }
+        return { night: !!W.night, mismatchN: mismatches.length, mismatches: mismatches.slice(0, 30), midfadeN: midfade.length, midfade: midfade.slice(0, 20), cam: { x: +cam.position.x.toFixed(2), y: +cam.position.y.toFixed(2), z: +cam.position.z.toFixed(2), pitch: W.pitch, dist: W.dist, yaw: W.yaw, pos: [+W.pos.x.toFixed(2), +W.pos.y.toFixed(2)] } };
+      };
       window.__worldBlobs = () => {
         const byId = W.app?.byId?.(); if (!byId) return { error: 'no data' };
         const fallback = [], none = [], ghost = [];
@@ -3492,16 +3569,18 @@ function installDebugHooks() {
           const id = shIds ? shIds.getX(i) : null;
           const p = id != null ? byId.get(id) : null;
           const hidden = id != null && Math.abs(id - hideId) < 0.5;
-          let hasSprite = false, instH = 0, instPos = null;
+          let hasSprite = false, instH = 0, instW = 0, instHover = 0, instPos = null;
           if (p) {
             for (const s of ['seed', 'plant', 'reveal']) {
-              const mesh = W.meshes?.[s], Xx = mesh?.geometry?.attributes?.iMisc, Ss = mesh?.geometry?.attributes?.iSize, Pp = mesh?.geometry?.attributes?.iPos;
+              const mesh = W.meshes?.[s], Xx = mesh?.geometry?.attributes?.iMisc, Ss = mesh?.geometry?.attributes?.iSize, Pp = mesh?.geometry?.attributes?.iPos, Aa = mesh?.geometry?.attributes?.iAnim;
               const nn = mesh?.visible ? (mesh.geometry.instanceCount || 0) : 0;
               if (!Xx) continue;
               for (let j = 0; j < nn; j++) {
                 if (Math.abs(Xx.getX(j) - id) < 0.5) {
                   hasSprite = (mesh.geometry.attributes.iRect?.getZ(j) || 0) > 0;
                   instH = Ss ? Ss.getY(j) : 0;
+                  instW = Ss ? Ss.getX(j) : 0;
+                  instHover = Aa ? Aa.getZ(j) : 0;
                   instPos = Pp ? [Pp.getX(j), Pp.getY(j), Pp.getZ(j)] : null;
                   break;
                 }
@@ -3509,18 +3588,35 @@ function installDebugHooks() {
               if (hasSprite) break;
             }
           }
-          let faded = false;
+          let fadedSprite = false, fadedShadow = false, strayShadow = false;
           if (hasSprite && cam && instPos) {
             const vH = instH || (shHs ? shHs.getX(i) : 1);
-            const dist = Math.hypot(cam.x - instPos[0], cam.y - instPos[1], cam.z - instPos[2]);
-            const near0 = under ? 0.25 : (4.8 + vH * 0.7);
-            const near1 = under ? 1.15 : (9.2 + vH * 1.15);
-            let fade = Math.max(0, Math.min(1, (dist - near0) / Math.max(near1 - near0, 0.001)));
-            fade = fade * fade * (3 - 2 * fade);
-            fade *= fade;
-            faded = fade < 0.03;
+            const pad = Math.max(instW || vH, vH) * 0.55;
+            const hover = instHover || 0;
+            const inv = W.camera.matrixWorldInverse, tv = new THREE.Vector3();
+            const viewZ = (x, y, z) => { tv.set(x, y, z).applyMatrix4(inv); return -tv.z; };
+            const fadeAt = (depth, p) => {
+              const vFog = depth - p;
+              const near0 = under ? 0.25 : (4.8 + vH * 0.7);
+              const near1 = under ? 1.15 : (9.2 + vH * 1.15);
+              let t = Math.max(0, Math.min(1, (vFog - near0) / Math.max(near1 - near0, 0.001)));
+              t = t * t * (3 - 2 * t);
+              return t * t;
+            };
+            const shPadAttr = sh?.geometry?.attributes?.iShPad, shYAttr = sh?.geometry?.attributes?.iShY;
+            const livePad = shPadAttr ? shPadAttr.getX(i) : 0;
+            const liveY = shYAttr ? shYAttr.getX(i) : 0.13;
+            const fs = fadeAt(viewZ(instPos[0], hover, instPos[2]), pad);
+            const fsh = fadeAt(viewZ(instPos[0], liveY, instPos[2]), livePad);
+            fadedSprite = fs < 0.08;
+            fadedShadow = fsh < 0.08;
+            // Sprite and shadow must use the same pad and root. A visible shadow with a discarded sprite is a fail.
+            strayShadow = fadedSprite && !fadedShadow;
           }
-          if (hidden || !hasSprite || faded) orphans.push({ i, id, reason: hidden ? 'hidden-player' : (!hasSprite ? 'no-sprite' : 'near-faded') });
+          if (hidden) orphans.push({ i, id, reason: 'hidden-player' });
+          else if (!hasSprite) orphans.push({ i, id, reason: 'no-sprite' });
+          else if (strayShadow) orphans.push({ i, id, reason: 'shadow-visible-sprite-gone' });
+          else if (fadedSprite && fadedShadow) orphans.push({ i, id, reason: 'near-faded' });
         }
         const spriteN = ['seed', 'plant', 'reveal'].reduce((n, s) => n + (W.meshes?.[s]?.visible ? (W.meshes[s].geometry.instanceCount || 0) : 0), 0);
         const hiddenShadows = orphans.filter((o) => o.reason === 'hidden-player' || o.reason === 'near-faded');
@@ -3690,7 +3786,7 @@ function tickWorld(now) {
     const baseY = st.mode === 'float' ? W.hover + pl.h / 2 : dug ? ground - W.depth + (pl.pivotC ? pl.h / 2 : 0) : ground + (st.key === 'paddle' && a.inWater ? 0.05 : 0.06) + (pl.pivotC ? pl.h / 2 : 0);
     pl.body.position.set(o.lat * a.face, baseY + o.y, 0); pl.body.rotation.z = o.tilt; pl.body.scale.set(o.sx * a.face, o.sy, 1);
     const lift = st.mode === 'float' ? W.hover + o.y : dug ? W.depth : o.y, ss = clamp(1 - lift * 0.18, 0.45, 1);
-    pl.sh.visible = !dug; pl.sh.scale.set(ss, 1, ss); pl.sh.material.opacity = ss;
+    pl.sh.scale.set(ss, 1, ss);
     if (dug && pl.m > 0.12 && !W.lowFx && Math.random() < (W.motion ? 0.7 : 0.2)) {
       emitDirt(W.pos.x, ground - W.depth * 0.4, W.pos.y, 0xc4a06a, 1, 0.45, 0.2);
       if (Math.random() < 0.5) emitDirt(W.pos.x, ground + 0.16, W.pos.y, 0xb5895c, 1, 0.35, 0.45);

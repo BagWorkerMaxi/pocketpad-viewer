@@ -54,6 +54,49 @@ async def scan(page, label):
         print(f'OK  {label} pid={rec["pid"]} fallback={fb} none={none} scramble={scr} orphans={(blobs or {}).get("orphans", 0)} shadows={(blobs or {}).get("shadows")} sprites={(blobs or {}).get("sprites")}')
     return rec
 
+
+async def scan_fade_lockstep(page):
+    """Walk plot edges and the pond, day and night, at several camera heights
+    and distances. Fail if a shadow is still visible after its sprite is gone.
+    The first guard used one Euclidean distance for both and skipped 'near-faded'
+    shadows, so this close-range case slipped through."""
+    import math
+    poses = []
+    bounds = await ev(page, '() => window.__worldBounds()')
+    plots = await ev(page, '() => { const pond = window.__worldBounds().pond; return window.__worldPlots().map((p,i)=>({i, ...p, dist: Math.hypot(p.x-pond.x, p.z-pond.z)})).sort((a,b)=>a.dist-b.dist).slice(0,6); }')
+    pond = bounds['pond']
+    for pl in plots[:6]:
+        hw, hd = pl['w']/2, pl['d']/2
+        corners = [(pl['x']-hw-0.7, pl['z'], 1.2), (pl['x']+hw+0.7, pl['z'], -1.2), (pl['x'], pl['z']+hd+0.7, 3.3)]
+        for x, z, yaw in corners[:2]:
+            for dist, pitch in [(5, 0.55), (8, 0.7), (11, 0.4)]:
+                poses.append((x, z, pitch, dist, yaw, f"edge-p{pl['i']}-d{dist}"))
+    for ang in range(0, 360, 90):
+        rad = math.radians(ang)
+        x = pond['x'] + math.cos(rad) * (pond['r'] + 3.2)
+        z = pond['z'] + math.sin(rad) * (pond['r'] + 3.2)
+        for dist, pitch in [(6, 0.5), (9, 0.8)]:
+            poses.append((x, z, pitch, dist, rad + math.pi, f"pond-{ang}-d{dist}"))
+
+    for sky, hour in (('day', 14), ('night', 21)):
+        await ev(page, f'() => window.__worldHour({hour})')
+        await asyncio.sleep(0.4)
+        for x, z, pitch, dist, yaw, label in poses:
+            await ev(page, f'() => {{ window.__worldGo({x}, {z}); window.__worldLook({pitch}, {dist}, {yaw}); }}')
+            await asyncio.sleep(0.06)
+            rec = await ev(page, '() => window.__worldFadeAudit()')
+            blobs = await ev(page, '() => window.__worldBlobs()')
+            bad = (rec or {}).get('mismatches') or []
+            stray = [o for o in ((blobs or {}).get('orphanIds') or []) if o.get('reason') not in ('hidden-player', 'near-faded')]
+            name = f'fade-{sky}-{label}'
+            if bad or stray or (blobs or {}).get('scramble') or (blobs or {}).get('texMismatch'):
+                report['ok'] = False
+                report['scans'].append({'label': name, 'fail': True, 'audit': rec, 'stray': stray})
+                print('FAIL', name, 'audit', (rec or {}).get('mismatchN'), 'stray', stray[:6], 'scramble', (blobs or {}).get('scramble'))
+            else:
+                print(f'OK  {name} midfade={(rec or {}).get("midfadeN")} shadows={(blobs or {}).get("shadows")}')
+    await ev(page, '() => window.__worldHour(14)')
+
 async def shot(page, name):
     if SCAN_ONLY:
         print('SKIP SHOT', name)
@@ -115,6 +158,8 @@ async def main():
         await shot(page, '292-1889-night.png')
         await scan(page, '1889-night')
         await ev(page, '() => { window.__worldHour(14); }')
+
+        await scan_fade_lockstep(page)
 
         # must-check 25: visit, scan blobs/spheres, no shots for each (too many) except first/last
         for i, pid in enumerate(MUST):
