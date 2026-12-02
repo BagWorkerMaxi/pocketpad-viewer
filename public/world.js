@@ -21,7 +21,7 @@
 // UI: skeleton() builds the HUD. Prefs stay in localStorage under world:* keys. Share links
 //   are /w/world/<id>?at=&look= and get a World-specific Open Graph card from api/og-world.js.
 import * as THREE from './vendor/three.module.min.js';
-import { SUPPLY, CELL, POND_R, hash32, rng, stateOf, timeLeft, styleFor, animate, paceOf, layout, patchLayout, attrOf } from './world-data.js?v=20261201d';
+import { SUPPLY, CELL, POND_R, hash32, rng, stateOf, timeLeft, styleFor, animate, paceOf, layout, patchLayout, attrOf } from './world-data.js?v=20261202a';
 
 // Tunable constants — documented in WORLD.md. Keep these cheap so mid-range phones stay smooth.
 const CFG = {
@@ -881,6 +881,7 @@ function mount(root, app, hooks) {
       if (!W || W.root !== root) return;
       slimLoad(true, 'Loading plants…', 0.9);
       buildPockets(); drawMapBase();
+      remakePlayerIfNeeded();
       slimLoad(false);
       ensureNightAtlases();
       // world-sw.js is not shipped with this launch.
@@ -958,7 +959,18 @@ async function loadAtlasSeg(s, night) {
     if (mat.uniforms.uDay) mat.uniforms.uDay.value = rec.d || null;
     if (mat.uniforms.uNightTex) mat.uniforms.uNightTex.value = rec.n || rec.d || null;
   }
+  remakePlayerIfNeeded();
   return rec;
+}
+function remakePlayerIfNeeded() {
+  // The first makePlayer runs after the seed atlas only, so a plant or spirit
+  // used to stay as the white 3D stand-in until a day/night swap remade it.
+  if (!W?.player?.p || W.pid == null) return;
+  const p = W.app?.byId?.()?.get(W.pid) || W.player.p;
+  const hit = atlasHit(p);
+  const ready = !!(hit && (texOk(hit.at?.n, hit.sg) || texOk(hit.at?.d, hit.sg)));
+  const hasMap = !!W.player.mesh?.material?.map;
+  if (ready && !hasMap) { makePlayer(p); refreshYou(); }
 }
 function ensureNightAtlases() {
   if (W._nightAtls || !W) return;
@@ -1084,6 +1096,8 @@ function fadeLocalNearCam() {
     pl.youRing.visible = !dug && mine && pl.root.visible !== false;
     const pulse = 1 + Math.sin((W.t || 0) * 3.2) * 0.06;
     pl.youRing.scale.set(pulse, 1, pulse);
+    const bot = (pl.body?.position.y || 0) - (pl.pivotC ? (pl.h || 1) / 2 : 0);
+    pl.youRing.position.y = Math.max(0.12, bot + 0.04);
   }
   if (pl.billboard && pl.mesh && W.camera) {
     try {
@@ -2928,13 +2942,19 @@ function updateLabels() {
   const box = $('.wd-labels', W.root); if (!W.pk || W.mode === 'form' || burrowing()) { if (box) box.innerHTML = ''; W.lab = []; W.labKey = burrowing() ? 'under' : ''; return; }
   const cand = []; near(W.pos.x, W.pos.y, (c) => { if (!c.pocket || c.id === W.pid) return; const d = Math.hypot(c.x - W.pos.x, c.z - W.pos.y); if (d < 4.2) cand.push([d, c]); });
   cand.sort((a, b) => a[0] - b[0]); const show = cand.slice(0, 3).map(([, c]) => c); const he = W.hi > 0 && W.pk.get(W.hi); if (he && !show.includes(he)) show.push(he);
-  if (W.pid && W.player?.p) show.unshift({ id: W.pid, x: W.pos.x, z: W.pos.y, hover: (W.player.body?.position.y || 0), h: (W.player.h || 1), bob: 0, ph: 0, seg: W.player.p.seg, you: true });
+  if (W.pid && W.player?.p) {
+    const ph = W.player.h || 1, py = (W.player.body?.position.y || 0) - (W.player.pivotC ? ph / 2 : 0);
+    show.unshift({ id: W.pid, x: W.pos.x, z: W.pos.y, hover: py, h: ph, bob: 0, ph: 0, seg: W.player.p.seg, you: true });
+  }
   const key = show.map((c) => c.id + (c.you ? 'Y' : '')).join(',') + (W.rarity ? 'R' : '');
   if (key !== W.labKey) { W.labKey = key; box.innerHTML = ''; W.lab = show.map((c) => { const p = W.app.byId().get(c.id), st = stateOf(p), rar = rarityOf(p), b = document.createElement('button'); b.className = 'wd-lab s-' + c.seg + (c.you ? ' you' : '') + (st.k === 'wilting' || st.k === 'withered' ? ' wilt' : st.k === 'fading' ? ' fade' : '') + (W.rarity && rar ? ' ' + rarityClass(rar) : ''); b.dataset.id = c.id; b.type = 'button'; b.textContent = c.you ? ('You · ' + labelText(p)) : (W.rarity && rar ? labelText(p) + ' · ' + rar : labelText(p)); box.appendChild(b); return { el: b, c }; }); }
   const { pad, boxes, w: sw, h: sh } = labelSafe();
   for (const item of W.lab || []) {
     const { el, c } = item;
-    if (c.you && W.player) { c.x = W.pos.x; c.z = W.pos.y; c.hover = (W.player.body?.position.y || 0); c.h = (W.player.h || 1); }
+    if (c.you && W.player) {
+      c.x = W.pos.x; c.z = W.pos.y; c.h = (W.player.h || 1);
+      c.hover = (W.player.body?.position.y || 0) - (W.player.pivotC ? c.h / 2 : 0);
+    }
     const wy = c.hover + c.h + 0.35 + (c.bob ? Math.sin(W.t * 1.2 + c.ph) * c.bob * W.motion : 0);
     V.set(c.x, wy, c.z); V.applyMatrix4(W.camera.matrixWorldInverse);
     if (V.z > -0.2) { el.style.display = 'none'; continue; }
@@ -3351,6 +3371,7 @@ function installDebugHooks() {
       window.__worldSetMp = (on) => { if (!MP_ENABLED) return window.__worldMp?.() || { status: 'off', readyState: -1 }; setMpPref(!!on); return window.__worldMp(); };
       window.__worldPlace = (x, z, yaw) => { if (!W || W.mode === 'form') return null; W.travel = null; W.sit = null; W.pos.set(+x, +z); W.vel.set(0, 0); W.idle = 0; if (yaw != null && Number.isFinite(+yaw)) W.yaw = +yaw; try { snapCam(); } catch {} return { x: +W.pos.x.toFixed(2), z: +W.pos.y.toFixed(2), yaw: +W.yaw.toFixed(3) }; };
       window.__worldHold = (keys) => { if (!W) return []; W.keys.clear(); for (const k of (keys || [])) W.keys.add(String(k).toLowerCase()); return [...W.keys]; };
+      window.__worldPos = () => ({ x: +W.pos.x, z: +W.pos.y, vel: +Math.hypot(W.vel.x, W.vel.y), sit: !!W.sit, travel: !!W.travel, intro: !!W.intro, cine: !!W.cine, keys: [...W.keys], hover: +(W.hover || 0) });
       window.__worldSkyZone = () => ({ hour: skyHour() });
       window.__worldYouVisible = () => {
         const pl = W.player; if (!pl?.mesh || !W.camera) return { ok: false, reason: 'no-player' };
