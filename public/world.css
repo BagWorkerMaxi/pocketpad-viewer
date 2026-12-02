@@ -424,6 +424,13 @@ html.wd-lock,html.wd-lock body{overflow:hidden;overscroll-behavior:none}
 .wd-mem p{margin:8px 0 0;font:500 13px/1.45 var(--sans);color:#3d3628}
 .wd-mem p.cred{margin-top:10px;font:500 11px/1.4 var(--sans);color:#5a5346}
 .wd-mem-btn{position:absolute;left:50%;bottom:calc(58px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:4}
+.wd-mem-fade{position:absolute;inset:0;background:#0e0c0a;z-index:18;opacity:0;pointer-events:none;transition:opacity .45s ease}
+.wd-mem-fade.on{opacity:1;pointer-events:auto}
+.wd.reduce .wd-mem-fade{transition:none}
+.wd-mem-btn{display:flex;gap:8px;align-items:center;justify-content:center}
+.wd-mem-btn .wd-mini[hidden]{display:none}
+.wd.mem-room .wd-sit{display:none}
+
 .wd-mem-btn[hidden],.wd-mem[hidden]{display:none}
 @media (max-height:480px) and (orientation:landscape){
   .wd-mem{left:auto;right:110px;transform:none;bottom:calc(8px + env(safe-area-inset-bottom))}

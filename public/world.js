@@ -21,7 +21,7 @@
 // UI: skeleton() builds the HUD. Prefs stay in localStorage under world:* keys. Share links
 //   are /w/world/<id>?at=&look= and get a World-specific Open Graph card from api/og-world.js.
 import * as THREE from './vendor/three.module.min.js';
-import { SUPPLY, CELL, POND_R, hash32, rng, stateOf, timeLeft, styleFor, animate, paceOf, layout, patchLayout, attrOf } from './world-data.js?v=20261202n';
+import { SUPPLY, CELL, POND_R, hash32, rng, stateOf, timeLeft, styleFor, animate, paceOf, layout, patchLayout, attrOf } from './world-data.js?v=20261202r';
 
 // Tunable constants — documented in WORLD.md. Keep these cheap so mid-range phones stay smooth.
 const CFG = {
@@ -199,7 +199,7 @@ export function closeWorld() {
   try { W.mp?.detach?.(); } catch {}
   W.mp = null;
   const w = W; W = null;
-  cancelAnimationFrame(w.raf); clearInterval(w.timer); clearTimeout(w.helpT); clearTimeout(w.toastT); (w.liveT || []).forEach(clearTimeout); w.liveT = []; w.ac.abort(); saveWalk(w); AMB.muffle(false); AMB.muffled = null; AMB.sleep();
+  cancelAnimationFrame(w.raf); clearInterval(w.timer); clearTimeout(w.helpT); clearTimeout(w.toastT); clearTimeout(w._memFadeT1); clearTimeout(w._memFadeT2); (w.liveT || []).forEach(clearTimeout); w.liveT = []; w.ac.abort(); saveWalk(w); AMB.muffle(false); AMB.muffled = null; AMB.sleep();
   if (w.pvUrl) { try { URL.revokeObjectURL(w.pvUrl); } catch {} w.pvUrl = null; }
   try { w.scene?.traverse((o) => { o.geometry?.dispose?.(); const m = o.material; (Array.isArray(m) ? m : m ? [m] : []).forEach((mm) => mm.dispose()); }); } catch {}
   w.tex.forEach((t) => t.dispose()); w.player?.dispose();
@@ -244,7 +244,8 @@ function skeleton(root) {
     <small class="wd-map-hint">Tap to jump<span class="wd-map-hint-more"> · scroll to zoom</span></small>
   </div>
   <div class="wd-sit" hidden><button type="button" class="wd-mini" data-sit>Sit on the bench</button></div>
-  <div class="wd-mem-btn" hidden><button type="button" class="wd-mini" data-mem="open">Read the plaque</button></div>
+  <div class="wd-mem-btn" hidden><button type="button" class="wd-mini" data-mem="open">Read the plaque</button><button type="button" class="wd-mini" data-mem="leave" hidden>Leave the memorial</button></div>
+  <div class="wd-mem-fade" hidden aria-hidden="true"></div>
   <div class="wd-mem" hidden role="dialog" aria-labelledby="wd-mem-title">
     <button class="wd-x" type="button" data-mem="close" aria-label="Close">${ICON.close}</button>
     <h2 id="wd-mem-title">Warren Buffett · 1930–2026</h2>
@@ -972,6 +973,7 @@ async function loadAtlasSeg(s, night) {
     if (mat.uniforms.uNightTex) mat.uniforms.uNightTex.value = rec.n || rec.d || null;
   }
   remakePlayerIfNeeded();
+  try { refreshMemSpirits(); } catch {}
   return rec;
 }
 function remakePlayerIfNeeded() {
@@ -1292,13 +1294,14 @@ function relayout() {
   }
   return true;
 }
-function heightAt(x, z) { const B = W.L.bounds, dx = Math.max(0, B.minX - 6 - x, x - B.maxX - 6), dz = Math.max(0, B.minZ - 6 - z, z - B.maxZ - 6), d = Math.hypot(dx, dz); return d <= 0 ? 0 : Math.min(9, d * d * 0.02 + Math.sin(x * 0.07) * Math.cos(z * 0.06) * Math.min(1, d / 20) * 2.5); }
+function heightAt(x, z) { if (W.memInside) return 0; const B = W.L.bounds, dx = Math.max(0, B.minX - 6 - x, x - B.maxX - 6), dz = Math.max(0, B.minZ - 6 - z, z - B.maxZ - 6), d = Math.hypot(dx, dz); return d <= 0 ? 0 : Math.min(9, d * d * 0.02 + Math.sin(x * 0.07) * Math.cos(z * 0.06) * Math.min(1, d / 20) * 2.5); }
 const BURROW_MAX = 2.85;
 function flyCruise() { const st = W.player?.style; if (!st || st.mode !== 'float') return 0; return 1.4 + (st.hover || 1); }
 function isSeed() { return W.player?.p?.seg === 'seed'; }
 function burrowing() { return isSeed() && (W.depth || 0) > 0.18; }
 function pondDist(x = W.pos.x, z = W.pos.y) { return Math.hypot(x - W.L.pond.x, z - W.L.pond.z); }
 function clearanceAt(x, z, ahead = 0) {
+  if (W.memInside) { const cruise = flyCruise() || 1.6; return Math.min(7.2, cruise + (W.flyBias || 0)); }
   const ground = heightAt(x, z), cruise = flyCruise() || 1.6;
   let want = ground + cruise + (W.flyBias || 0);
   if (Math.hypot(x - W.L.pond.x, z - W.L.pond.z) < POND_R + 1.2) want = Math.max(want, 3.1);
@@ -1368,6 +1371,7 @@ function updateCut() {
   } else W.cutR.value = 0;
 }
 function applyUnderLook() {
+  if (W.memInside) { applyMemRoomLook(); return; }
   const on = burrowing();
   if (W.mole) W.mole.visible = on;
   if (W.skylight) W.skylight.visible = false;
@@ -1403,7 +1407,9 @@ function applyUnderLook() {
   if (!on && W.scene) W.scene.background = null;
   W.root.classList.toggle('under', on);
   if (W.common?.uUnder) W.common.uUnder.value = on ? 1 : 0;
-  if (W.memorial?.root) W.memorial.root.visible = !on;
+  if (W.memInside) { applyMemRoomLook(); return; }
+  if (W.memorial?.doorRoot) W.memorial.doorRoot.visible = !on;
+  if (W.memorial?.room) W.memorial.room.visible = false;
   if (on) updateLabels();
   updateCut();
   if (on) applyUnderFog();
@@ -1417,6 +1423,7 @@ function applyUnderLook() {
   }
 }
 function stepBurrow(dt, K) {
+  if (W.memInside) { W.depth = 0; W.burrowArmed = false; return; }
   if (!isSeed()) { if (W.depth) W.depth = 0; W.burrowArmed = false; return; }
   if ((W.depth || 0) > 0.05 || K.has('c') || K.has('z') || W.flyHold < 0) { try { if (!W.underGrp) buildUnderworld(); } catch {} }
   const dp = pondDist(), inPond = dp < POND_R + 1.15;
@@ -1994,6 +2001,7 @@ function setPlayer(params) {
   } else showStart(params.msg);
   W.common.uHide.value = W.pid ?? -1; syncHiddenMound(); W.plotKey = null; W.labKey = null; W.root.classList.toggle('form', W.mode === 'form');
   if (W.mode === 'pocket' || W.mode === 'explore') consumeViewHash();
+  maybeEnterMemorialQuery();
 }
 function showStart(msg) {
   resetOverlays(); stopMp();
@@ -2637,7 +2645,7 @@ function nearBench() {
 }
 function sitUI() {
   const el = $('.wd-sit', W.root); if (!el) return;
-  const blocked = W.mode === 'form' || burrowing() || !!$('.wd-pv', W.root) || !!W.overOn || ($('.wd-thirst', W.root) && !$('.wd-thirst', W.root).hidden) || sheetIsOpen() || ($('.wd-mem', W.root) && !$('.wd-mem', W.root).hidden);
+  const blocked = W.mode === 'form' || burrowing() || !!$('.wd-pv', W.root) || !!W.overOn || ($('.wd-thirst', W.root) && !$('.wd-thirst', W.root).hidden) || sheetIsOpen() || ($('.wd-mem', W.root) && !$('.wd-mem', W.root).hidden) || !!$('.wd-mem-fade.on', W.root);
   if (blocked) { el.hidden = true; return; }
   const b = W.sit || nearBench();
   el.hidden = !b;
@@ -2691,6 +2699,7 @@ function bindUI(sig) {
   $('[data-sit]', r)?.addEventListener('click', (e) => { e.preventDefault(); sitToggle(); }, sig);
   $('[data-mem="open"]', r)?.addEventListener('click', (e) => { e.preventDefault(); openMemorialCard(); }, sig);
   $('[data-mem="close"]', r)?.addEventListener('click', (e) => { e.preventDefault(); closeMemorialCard(); }, sig);
+  $('[data-mem="leave"]', r)?.addEventListener('click', (e) => { e.preventDefault(); exitMemorial(); }, sig);
   addEventListener('pointerdown', (e) => { if (!e.target.closest?.('.wd-find-menu, .wd-find')) findMenu(false); }, sig);
   addEventListener('click', (e) => { if (!e.target.closest?.('.wd-find-menu, .wd-find')) findMenu(false); }, sig);
 
@@ -2731,7 +2740,7 @@ function bindUI(sig) {
       if (!drag || (e.pointerId != null && e.pointerId !== drag.id)) return;
       const jumped = drag.moved < 8;
       const mx = drag.mx, my = drag.my; drag = null;
-      if (!jumped || W.mode === 'form') return;
+      if (!jumped || W.mode === 'form' || W.memInside) return;
       const [x, z] = fromMap(mx, my);
       W.sit = null; W.idle = 0; W.flyIn = 0; W.travel = null; if (W.intro) finishIntro(true); if (W.tour) finishTour(true);
       W.pos.set(x, z); W.vel.set(0, 0); collide(); if (burrowing() && pondDist() < POND_R + 0.8) W.depth = 0; snapCam(); applyUnderLook(); updatePlot(); sitUI(); haptic(10); haptic(10); toast('Jumped there on the map');
@@ -2740,7 +2749,7 @@ function bindUI(sig) {
     map.addEventListener('pointercancel', () => { drag = null; }, sig);
     map.addEventListener('dblclick', (e) => { e.preventDefault(); if ((W.mapZoom || 1) > 1.05) setMapZoom(1); else setMapZoom(2.6, W.pos.x, W.pos.y); }, sig);
   })();
-  $('.wd-labels', r).addEventListener('click', (e) => { const b = e.target.closest('[data-id]'); if (b) openCard(Number(b.dataset.id)); }, sig);
+  $('.wd-labels', r).addEventListener('click', (e) => { const b = e.target.closest('[data-id]'); if (!b) return; if (W.memInside) return; openCard(Number(b.dataset.id)); }, sig);
   $('.wd-card', r).addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (!b) return; const id = Number(b.dataset.id); if (b.dataset.act === 'close') closeCard(); else if (b.dataset.act === 'drawer') W.hooks.openDrawer?.(id); else if (b.dataset.act === 'go') { closeCard(); teleport(id); } }, sig);
   const typing = (e) => { const t = e.target; return t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable); };
   const blocked = () => W.paused || W.overOn || !!$('.wd-pv', r) || document.body.classList.contains('wr-on') || $('#drawer')?.classList.contains('on') || $('.wd-thirst', r)?.hidden === false;
@@ -2748,7 +2757,7 @@ function bindUI(sig) {
   addEventListener('keydown', (e) => { if (W?.intro || W?.tour) { if (e.key === 'Escape' || (!typing(e) && e.key !== 'Shift' && e.key !== 'Control' && e.key !== 'Alt' && e.key !== 'Meta' && e.key !== 'Tab')) { skipCineAll(); e.preventDefault(); } return; } if (sheetIsOpen()) { if (e.key === 'Escape') { closeSheet(); e.preventDefault(); } else if (e.key === 'Tab') trapSheetTab(e); return; } const pv = $('.wd-pv', r); if (pv) { if (e.key === 'Escape') { closePhotoPreview(); e.preventDefault(); } else if (e.key === 'Tab') trapTabIn(pv, e); return; } if (W?.overOn) { const ov = $('.wd-over', r); if (e.key === 'Escape' || (!typing(e) && e.key.toLowerCase() === 'o')) { closeOverview(); e.preventDefault(); } else if (e.key === 'Tab') trapTabIn(ov, e); return; } const th = $('.wd-thirst', r); if (th && th.hidden === false) { if (e.key === 'Escape') { closeThirst(); e.preventDefault(); } else if (e.key === 'Tab') trapTabIn(th, e); return; } if (e.key === 'Escape' && W?.cine) { setCine(false); e.preventDefault(); return; } if (blocked() || e.metaKey || e.ctrlKey || e.altKey) return; if (typing(e)) { if (e.key === 'Escape' && r.contains(e.target)) { e.target.blur(); e.preventDefault(); } return; } const k = e.key.toLowerCase();
     if (k === 'e' && (W.sit || nearBench())) { sitToggle(); W.keys.delete('e'); e.preventDefault(); return; }
     if (MOVE.includes(k) || k === ' ' || k === 'r' || k === 'c' || k === 'z') { W.keys.add(k); if (k.startsWith('arrow') || k === ' ') e.preventDefault(); }
-    if (k === 'escape') { if ($('.wd-pv', r)) { closePhotoPreview(); e.preventDefault(); return; } if ($('.wd-sheet', r) && !$('.wd-sheet', r).hidden) { closeSheet(); e.preventDefault(); return; } if ($('.wd-over', r) && !$('.wd-over', r).hidden) { closeOverview(); e.preventDefault(); return; } if ($('.wd-thirst', r) && !$('.wd-thirst', r).hidden) { closeThirst(); e.preventDefault(); return; } const m = $('.wd-find-menu', r); if (m && !m.hidden) { findMenu(false); $('.wd-find', r)?.focus(); e.preventDefault(); return; } if ($('.wd-mem', r) && !$('.wd-mem', r).hidden) { closeMemorialCard(); e.preventDefault(); return; } if (!$('.wd-card', r).hidden) { closeCard(); e.preventDefault(); return; } if (W.sit) { sitToggle(); e.preventDefault(); } return; }
+    if (k === 'escape') { if ($('.wd-pv', r)) { closePhotoPreview(); e.preventDefault(); return; } if ($('.wd-sheet', r) && !$('.wd-sheet', r).hidden) { closeSheet(); e.preventDefault(); return; } if ($('.wd-over', r) && !$('.wd-over', r).hidden) { closeOverview(); e.preventDefault(); return; } if ($('.wd-thirst', r) && !$('.wd-thirst', r).hidden) { closeThirst(); e.preventDefault(); return; } const m = $('.wd-find-menu', r); if (m && !m.hidden) { findMenu(false); $('.wd-find', r)?.focus(); e.preventDefault(); return; } if ($('.wd-mem', r) && !$('.wd-mem', r).hidden) { closeMemorialCard(); e.preventDefault(); return; } if (!$('.wd-card', r).hidden) { closeCard(); e.preventDefault(); return; } if (W.memInside) { exitMemorial(); e.preventDefault(); return; } if (W.sit) { sitToggle(); e.preventDefault(); } return; }
     if (k === 'f' || k === '/') { const inp = $('.wd-start:not([hidden]) input', r) || $('.wd-go input', r); inp?.focus(); inp?.select(); e.preventDefault(); return; }
     if (k === '?' || k === 'h') { const sh = $('.wd-sheet', r); if (sh && !sh.hidden) closeSheet(); else openSheet(); e.preventDefault(); return; }
     if (k === 'p') { photo(); e.preventDefault(); return; }
@@ -2956,6 +2965,7 @@ function placeLab(ax, ay, w, h, pad, boxes) {
   return boxHit(x, y, w, h, boxes) ? null : { x, y, d: Math.hypot(x + w / 2 - ax, y + h / 2 - ay) };
 }
 function updateLabels() {
+  if (W.memInside) { updateMemLabels(); return; }
   const box = $('.wd-labels', W.root); if (!W.pk || W.mode === 'form' || burrowing()) { if (box) box.innerHTML = ''; W.lab = []; W.labKey = burrowing() ? 'under' : ''; return; }
   const cand = []; near(W.pos.x, W.pos.y, (c) => { if (!c.pocket || c.id === W.pid) return; const d = Math.hypot(c.x - W.pos.x, c.z - W.pos.y); if (d < 4.2) cand.push([d, c]); });
   cand.sort((a, b) => a[0] - b[0]); const show = cand.slice(0, 3).map(([, c]) => c); const he = W.hi > 0 && W.pk.get(W.hi); if (he && !show.includes(he)) show.push(he);
@@ -2991,7 +3001,7 @@ function updateLabels() {
   }
 }
 function updatePlot() {
-  const el = $('.wd-plot', W.root); if (W.mode === 'form') { el.hidden = true; if (W.plotGlow) { W.plotGlow.visible = false; W.plotGlow._want = false; } if (W.plotWash) { W.plotWash.visible = false; W.plotWash._want = false; } return; }
+  const el = $('.wd-plot', W.root); if (W.mode === 'form' || W.memInside) { el.hidden = true; if (W.plotGlow) { W.plotGlow.visible = false; W.plotGlow._want = false; } if (W.plotWash) { W.plotWash.visible = false; W.plotWash._want = false; } if (W.memInside) { el.innerHTML = '<span>Memorial</span>'; el.hidden = false; } return; }
   const inPond = Math.hypot(W.pos.x - W.L.pond.x, W.pos.y - W.L.pond.z) < POND_R;
   const G = W.grid, gx = Math.round(W.pos.x) - G.x0, gz = Math.round(W.pos.y) - G.z0, v = gx >= 0 && gz >= 0 && gx < G.w && gz < G.h ? G.a[gz * G.w + gx] : 0;
   const plot = !inPond && v > 0 ? W.L.plots[v - 1] : null, key = inPond ? 'pond' : plot ? plot.owner : '';
@@ -3021,6 +3031,10 @@ function updatePlot() {
 
 // ---------------- mini-map ----------------
 function mapK() {
+  if (W.memInside && W.memorial?.roomPos) {
+    const c = W.memorial.roomPos, span = MEM_ROOM_R * 2.7;
+    return { B: { minX: c.x - span / 2, maxX: c.x + span / 2, minZ: c.z - span / 2, maxZ: c.z + span / 2 }, s: 160 / span, cx: c.x, cz: c.z, zoom: 1, span };
+  }
   const B = W.L.bounds, full = Math.max(B.maxX - B.minX, B.maxZ - B.minZ);
   const zoom = clamp(W.mapZoom || 1, 1, 5);
   const span = full / zoom;
@@ -3054,6 +3068,15 @@ function drawMap() {
   const cv = $('.wd-map', W.root); if (!cv) return;
   if (cv.width !== 160 || cv.height !== 160) { cv.width = 160; cv.height = 160; }
   const g = cv.getContext('2d'); if (!g) return;
+  if (W.memInside) {
+    paintMemMap(g);
+    const [x, z] = toMap(W.pos.x, W.pos.y), a = -W.yaw - Math.PI / 2;
+    g.fillStyle = 'rgba(255,255,255,.28)'; g.beginPath(); g.moveTo(x, z); g.arc(x, z, 20, a - 0.55, a + 0.55); g.closePath(); g.fill();
+    g.fillStyle = W.player?.style?.mode === 'float' ? '#e6e2ff' : '#fff'; g.strokeStyle = '#102008'; g.lineWidth = 2;
+    g.beginPath(); g.arc(x, z, 5, 0, 7); g.fill(); g.stroke();
+    g.fillStyle = '#102008'; g.beginPath(); g.moveTo(x + Math.cos(a) * 8, z + Math.sin(a) * 8); g.lineTo(x + Math.cos(a + 2.4) * 4, z + Math.sin(a + 2.4) * 4); g.lineTo(x + Math.cos(a - 2.4) * 4, z + Math.sin(a - 2.4) * 4); g.closePath(); g.fill();
+    return;
+  }
   // Draw the garden straight onto the visible canvas. A detached cache canvas can come out blank in WebKit.
   paintMapBase(g);
   const he = W.hi > 0 && W.t < (W.hiUntil || 0) && W.pk?.get(W.hi);
@@ -3066,8 +3089,8 @@ function drawMap() {
   const me = W.pid && W.app.byId().get(W.pid), home = me?.o && W.L.plots.find((p) => p.owner === me.o.toLowerCase());
   if (home) { const [x, z] = toMap(home.x - home.w / 2, home.z - home.d / 2), [x2, z2] = toMap(home.x + home.w / 2, home.z + home.d / 2); g.strokeStyle = '#e8b63a'; g.lineWidth = 2; g.strokeRect(x, z, Math.max(2, x2 - x), Math.max(2, z2 - z)); }
   try { W.mpMod?.drawMap?.(g, toMap); } catch {}
-  if (W.memorial) {
-    const [mx, mz] = toMap(W.memorial.x, W.memorial.z);
+  if (W.memorial?.door) {
+    const [mx, mz] = toMap(W.memorial.door.x, W.memorial.door.z);
     g.strokeStyle = '#c4a46a'; g.lineWidth = 1.6;
     g.beginPath(); g.arc(mx, mz, 5.2, 0, 7); g.stroke();
     g.fillStyle = '#c4a46a'; g.beginPath(); g.arc(mx, mz, 2.1, 0, 7); g.fill();
@@ -3228,6 +3251,7 @@ function applySkyLook(force) {
     });
   }
   W.common.uLight.value = lerp(0.68, 1.04, day) * (rain && !under ? 0.86 : 1);
+  if (W.memInside) applyMemRoomSky();
 }
 
 // ---------------- frame loop ----------------
@@ -3297,19 +3321,7 @@ function placeCam(k) {
   }
   const c = W.camera.position; c.set(lerp(c.x, tx, k), lerp(c.y, ty, k), lerp(c.z, tz, k));
   if (W.shake > 0 && W.motion) { c.y += (Math.random() - 0.5) * W.shake; W.shake = Math.max(0, W.shake - 0.025); }
-  let lx = T.x, ly = T.y, lz = T.z;
-  const mem = W.memorial;
-  if (mem && !dug && !W.intro && !W.tour) {
-    const fx = T.x - c.x, fz = T.z - c.z, fl = Math.hypot(fx, fz) || 1;
-    const ahead = ((mem.x - c.x) * fx + (mem.z - c.z) * fz) / fl;
-    if (W.memView || ahead > 3) {
-      const aim = W.memView ? 0.88 : 0.18 * clamp((36 - Math.hypot(W.pos.x - mem.x, W.pos.y - mem.z)) / 36, 0, 1);
-      lx = lerp(T.x, mem.x, aim * 0.35);
-      ly = lerp(T.y, mem.y, aim);
-      lz = lerp(T.z, mem.z, aim * 0.35);
-    }
-  }
-  W.camera.lookAt(lx, ly, lz);
+  W.camera.lookAt(T.x, T.y, T.z);
 }
 
 function memorialWanted() {
@@ -3320,71 +3332,176 @@ function memorialWanted() {
   } catch {}
   return true;
 }
-const MEM_Y = 16.5;
-function memorialSpot() {
-  const p = W?.L?.pond; if (!p) return { x: 0, y: MEM_Y, z: 0 };
-  return { x: p.x, y: MEM_Y, z: p.z };
+function memorialOpenQuery() {
+  try {
+    const q = new URLSearchParams(location.search);
+    const v = q.get('memorial');
+    return v === '1' || v === 'room' || v === 'on';
+  } catch { return false; }
+}
+
+const MEM_ROOM_R = 15.2;
+const MEM_SHELLS = [
+  { r: 4.15, y: 2.25, spd: 0.10, wob: 0.16 },
+  { r: 5.85, y: 3.45, spd: -0.085, wob: 0.20 },
+  { r: 7.55, y: 2.70, spd: 0.07, wob: 0.18 },
+  { r: 9.35, y: 4.15, spd: -0.075, wob: 0.22 },
+  { r: 11.15, y: 3.05, spd: 0.055, wob: 0.19 },
+];
+const MEM_VS = `
+attribute vec3 iPos; attribute vec4 iRect; attribute vec2 iSize; attribute vec4 iAnim; attribute vec4 iTint; attribute vec2 iMisc;
+uniform float uTime, uHide;
+varying vec2 vUv; varying float vHide; varying vec4 vTint; varying float vNightOk;
+void main(){
+  vec3 right = vec3(viewMatrix[0][0], 0.0, viewMatrix[2][0]);
+  if (dot(right, right) < 1e-6) right = vec3(1.0, 0.0, 0.0);
+  else right = normalize(right);
+  vec3 up = vec3(0.0, 1.0, 0.0);
+  float bob = sin(uTime * 0.65 + iAnim.x) * iAnim.w;
+  vec3 p = iPos + right * (position.x * iSize.x) + up * (position.y * iSize.y + bob);
+  vUv = iRect.xy + iRect.zw * uv;
+  vHide = abs(iMisc.x - uHide) < 0.5 ? 1.0 : 0.0;
+  vTint = iTint; vNightOk = iMisc.y;
+  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+}`;
+const MEM_FS = `
+uniform sampler2D uDay, uNightTex;
+uniform float uNight, uLight;
+varying vec2 vUv; varying float vHide; varying vec4 vTint; varying float vNightOk;
+void main(){
+  if (vHide > 0.5) discard;
+  vec4 d = texture2D(uDay, vUv);
+  vec4 n = texture2D(uNightTex, vUv);
+  vec4 t = mix(d, n, uNight * vNightOk);
+  if (t.a < 0.14) discard;
+  gl_FragColor = vec4(t.rgb * vTint.rgb * uLight, t.a);
+}`;
+
+function listMemorialSpirits() {
+  const out = [];
+  const byId = W.app?.byId?.();
+  if (!byId) return out;
+  for (const p of byId.values()) {
+    if (p && p.seg === 'reveal') out.push(p);
+  }
+  out.sort((a, b) => a.i - b.i);
+  return out;
+}
+function spiritSigOf(list) {
+  if (!list || !list.length) return '0';
+  return list.length + ':' + list[0].i + ':' + list[list.length - 1].i + ':' + (list[list.length >> 1]?.i || 0);
+}
+function doorSpot() {
+  const p = W.L.pond, cands = [
+    { x: p.x + 3.8, z: p.z + POND_R + 4.35 },
+    { x: p.x, z: p.z + POND_R + 4.65 },
+    { x: p.x - 3.5, z: p.z + POND_R + 4.35 },
+    { x: p.x + 5.4, z: p.z + POND_R + 5.3 },
+  ];
+  const G = W.grid;
+  const blocked = (x, z) => {
+    if (Math.hypot(x - p.x, z - p.z) < POND_R + 1.7) return true;
+    if (!G) return false;
+    const gx = Math.round(x) - G.x0, gz = Math.round(z) - G.z0;
+    return gx >= 0 && gz >= 0 && gx < G.w && gz < G.h && G.a[gz * G.w + gx] > 0;
+  };
+  for (const c of cands) if (!blocked(c.x, c.z)) return { x: c.x, z: c.z, yaw: 0 };
+  return { x: cands[0].x, z: cands[0].z, yaw: 0 };
+}
+function memRoomOrigin() {
+  const B = W.L?.bounds || { maxZ: 80 };
+  return { x: 0, y: 0, z: Math.max((B.maxZ || 0) + 170, 300) };
 }
 function memFx() {
   if (W.memFx) return W.memFx;
-  W.memFx = { plaque: makePlaqueTex(), spirit: makeSpiritTex(), glow: makeGlowTex() };
+  W.memFx = { plaque: makePlaqueTex(), glow: makeGlowTex(), doorGlow: makeDoorGlowTex(), sign: makeMemSignTex() };
   return W.memFx;
 }
 function disposeMemorial() {
   const m = W?.memorial; if (!m) return;
-  try { W.scene?.remove(m.root); } catch {}
-  const keep = new Set([W.memorialTex, W.memFx?.plaque, W.memFx?.spirit, W.memFx?.glow]);
-  const seen = new Set();
-  m.root?.traverse?.((o) => {
-    if (o.geometry && !seen.has(o.geometry)) { seen.add(o.geometry); o.geometry.dispose?.(); }
-    const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
-    for (const mat of mats) {
-      if (mat.map && !keep.has(mat.map)) mat.map.dispose?.();
-      mat.dispose?.();
-    }
-  });
+  if (W.memInside) {
+    W.memInside = false;
+    W.root?.classList.remove('mem-room');
+    try { restoreMemGardenLook(true); } catch {}
+  }
+  const keep = new Set([W.memorialTex, W.memFx?.plaque, W.memFx?.spirit, W.memFx?.glow, W.memFx?.doorGlow, W.memFx?.sign]);
+  const drop = (o) => {
+    if (!o) return;
+    o.parent?.remove(o);
+    o.traverse?.((n) => {
+      n.geometry?.dispose?.();
+      const mat = n.material;
+      const mats = mat ? (Array.isArray(mat) ? mat : [mat]) : [];
+      for (const mt of mats) {
+        if (mt?.map && !keep.has(mt.map) && mt.map !== W.memorialTex) mt.map.dispose?.();
+        mt?.dispose?.();
+      }
+    });
+  };
+  drop(m.doorRoot); drop(m.room);
   W.memorial = null;
-  W.memView = false;
 }
 function makePlaqueTex() {
-  const c = document.createElement('canvas'); c.width = 1024; c.height = 192;
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 512;
   const g = c.getContext('2d');
-  g.clearRect(0, 0, 1024, 192);
-  g.fillStyle = 'rgba(20,16,10,0.78)';
-  g.beginPath(); g.roundRect?.(36, 36, 952, 120, 24); if (!g.roundRect) g.fillRect(36, 36, 952, 120); else g.fill();
-  g.fillStyle = '#f4e6c8'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.font = '600 64px Georgia, "Times New Roman", serif';
-  g.fillText('Warren Buffett  ·  1930–2026', 512, 96);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; return t;
-}
-function makeSpiritTex() {
-  const c = document.createElement('canvas'); c.width = 96; c.height = 128;
-  const g = c.getContext('2d');
-  const body = g.createRadialGradient(48, 70, 4, 48, 72, 40);
-  body.addColorStop(0, 'rgba(255,250,240,0.95)');
-  body.addColorStop(0.4, 'rgba(236,214,168,0.55)');
-  body.addColorStop(1, 'rgba(200,170,100,0)');
-  g.fillStyle = body; g.beginPath(); g.ellipse(48, 78, 22, 34, 0, 0, Math.PI * 2); g.fill();
-  const head = g.createRadialGradient(48, 38, 2, 48, 40, 20);
-  head.addColorStop(0, 'rgba(255,252,245,0.95)');
-  head.addColorStop(0.5, 'rgba(236,214,168,0.5)');
-  head.addColorStop(1, 'rgba(200,170,100,0)');
-  g.fillStyle = head; g.beginPath(); g.ellipse(48, 40, 16, 20, 0, 0, Math.PI * 2); g.fill();
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  g.fillStyle = '#1a1612'; g.fillRect(0, 0, 1024, 512);
+  g.fillStyle = '#c4a46a'; g.fillRect(18, 18, 988, 476);
+  g.fillStyle = '#2a2418'; g.fillRect(28, 28, 968, 456);
+  g.fillStyle = '#f3ead2'; g.font = '700 52px Georgia, "Times New Roman", serif';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText('Warren Buffett', 512, 200);
+  g.font = '600 36px Georgia, "Times New Roman", serif';
+  g.fillStyle = '#e0d2b0';
+  g.fillText('1930–2026', 512, 280);
+  g.font = '500 22px ui-sans-serif, system-ui, sans-serif';
+  g.fillStyle = '#b7aa90';
+  g.fillText('Portrait: U.S. International Trade Administration, 2015. Public domain.', 512, 390);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; W.tex.push(t); return t;
 }
 function makeGlowTex() {
-  const c = document.createElement('canvas'); c.width = 128; c.height = 128;
-  const g = c.getContext('2d');
-  const grd = g.createRadialGradient(64, 64, 4, 64, 64, 62);
-  grd.addColorStop(0, 'rgba(255,220,150,0.55)');
-  grd.addColorStop(0.4, 'rgba(220,170,80,0.18)');
-  grd.addColorStop(1, 'rgba(180,120,40,0)');
-  g.fillStyle = grd; g.fillRect(0, 0, 128, 128);
-  return new THREE.CanvasTexture(c);
+  const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d');
+  const gr = g.createRadialGradient(128, 128, 8, 128, 128, 128);
+  gr.addColorStop(0, 'rgba(255, 228, 180, 0.95)');
+  gr.addColorStop(0.35, 'rgba(232, 196, 130, 0.4)');
+  gr.addColorStop(1, 'rgba(232, 196, 130, 0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 256, 256);
+  const t = new THREE.CanvasTexture(c); t.needsUpdate = true; W.tex.push(t); return t;
 }
+function makeDoorGlowTex() {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 384; const g = c.getContext('2d');
+  const gr = g.createRadialGradient(128, 200, 10, 128, 200, 200);
+  gr.addColorStop(0, 'rgba(255, 232, 196, 0.85)');
+  gr.addColorStop(0.4, 'rgba(220, 190, 130, 0.28)');
+  gr.addColorStop(1, 'rgba(220, 190, 130, 0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 256, 384);
+  const t = new THREE.CanvasTexture(c); t.needsUpdate = true; W.tex.push(t); return t;
+}
+function makeMemSignTex() {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 160; const g = c.getContext('2d');
+  g.fillStyle = '#2c2418'; g.fillRect(0, 0, 512, 160);
+  g.strokeStyle = '#c4a46a'; g.lineWidth = 10; g.strokeRect(8, 8, 496, 144);
+  g.fillStyle = '#f3ead2'; g.font = '700 72px Georgia, "Times New Roman", serif';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText('Memorial', 256, 84);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; W.tex.push(t); return t;
+}
+function makeDomeTex() {
+  const c = document.createElement('canvas'); c.width = 8; c.height = 256; const g = c.getContext('2d');
+  const gr = g.createLinearGradient(0, 0, 0, 256);
+  gr.addColorStop(0, '#14101c');
+  gr.addColorStop(0.45, '#3a3028');
+  gr.addColorStop(0.78, '#8a7a68');
+  gr.addColorStop(1, '#c8b89a');
+  g.fillStyle = gr; g.fillRect(0, 0, 8, 256);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; t.wrapS = THREE.ClampToEdgeWrapping; t.wrapT = THREE.ClampToEdgeWrapping; W.tex.push(t); return t;
+}
+function memStone() { return new THREE.MeshLambertMaterial({ color: 0x8a7d6c, emissive: 0x1a1612, emissiveIntensity: 0.12 }); }
+function memWood() { return new THREE.MeshLambertMaterial({ color: 0x5c4630, emissive: 0x1a1208, emissiveIntensity: 0.08 }); }
 function applyMemTex(mesh, tex) {
-  if (!mesh?.material) return;
-  mesh.material.map = tex; mesh.material.color.set(0xffffff); mesh.material.needsUpdate = true;
+  if (!mesh || !tex) return;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(8, W.renderer?.capabilities?.getMaxAnisotropy?.() || 1);
+  mesh.material.map = tex; mesh.material.needsUpdate = true;
   if (W.memorial) W.memorial.loaded = true;
 }
 function loadMemorialPortrait(mesh) {
@@ -3393,111 +3510,518 @@ function loadMemorialPortrait(mesh) {
   if (W.memorialTexLoad) return;
   W.memorialTexLoad = true;
   new THREE.TextureLoader().load('/memorial/buffett.webp', (tex) => {
-    tex.colorSpace = THREE.SRGBColorSpace; tex.minFilter = THREE.LinearFilter; tex.magFilter = THREE.LinearFilter; tex.needsUpdate = true;
     W.memorialTex = tex; applyMemTex(mesh, tex);
   }, undefined, () => {
-    const c = document.createElement('canvas'); c.width = 256; c.height = 340;
-    const g = c.getContext('2d');
-    g.fillStyle = '#1c1814'; g.fillRect(0, 0, 256, 340);
-    g.fillStyle = '#c9b896'; g.beginPath(); g.ellipse(128, 128, 58, 72, 0, 0, Math.PI * 2); g.fill();
-    g.fillStyle = '#8a7a60'; g.beginPath(); g.moveTo(48, 340); g.quadraticCurveTo(128, 200, 208, 340); g.fill();
-    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+    const c = document.createElement('canvas'); c.width = 411; c.height = 560; const g = c.getContext('2d');
+    g.fillStyle = '#2a2418'; g.fillRect(0, 0, 411, 560);
+    g.fillStyle = '#e8dcc0'; g.font = '600 28px Georgia, serif'; g.textAlign = 'center';
+    g.fillText('Warren Buffett', 205, 280);
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.needsUpdate = true; W.tex.push(tex);
     W.memorialTex = tex; applyMemTex(mesh, tex);
     if (W.memorial) W.memorial.fallback = true;
   });
 }
+function buildMemDoor(spot) {
+  const root = new THREE.Group(); root.name = 'memorial-door'; root.position.set(spot.x, 0, spot.z);
+  const stone = memStone(), wood = memWood();
+  const pillarL = new THREE.Mesh(new THREE.BoxGeometry(0.42, 3.5, 0.52), stone);
+  pillarL.position.set(-1.28, 1.75, 0); pillarL.castShadow = false;
+  const pillarR = pillarL.clone(); pillarR.position.x = 1.28;
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(3.15, 0.38, 0.58), stone);
+  lintel.position.set(0, 3.42, 0);
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(3.45, 0.16, 0.7), wood);
+  cap.position.set(0, 3.68, 0);
+  const step = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.08, 0.9), stone);
+  step.position.set(0, 0.04, 0.05);
+  const glow = new THREE.Mesh(new THREE.PlaneGeometry(2.05, 3.15), new THREE.MeshBasicMaterial({
+    map: memFx().doorGlow, transparent: true, opacity: 0.42, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false,
+  }));
+  glow.position.set(0, 1.65, 0);
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.35, 0.42), new THREE.MeshBasicMaterial({ map: memFx().sign, transparent: false, toneMapped: false }));
+  sign.position.set(0, 3.95, 0.32);
+  root.add(pillarL, pillarR, lintel, cap, step, glow, sign);
+  return { root, glow, cols: [
+    { x: spot.x - 1.28, z: spot.z, r: 0.38, h: 3.5 },
+    { x: spot.x + 1.28, z: spot.z, r: 0.38, h: 3.5 },
+  ] };
+}
+function buildMemRoom(origin) {
+  const room = new THREE.Group(); room.name = 'memorial-room'; room.position.set(origin.x, 0, origin.z); room.visible = false;
+  const cols = [];
+  const stone = memStone(), wood = memWood();
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(MEM_ROOM_R + 0.4, 48), new THREE.MeshLambertMaterial({ color: 0xc4b49a, emissive: 0x2a2418, emissiveIntensity: 0.06 }));
+  floor.rotation.x = -Math.PI / 2; floor.position.y = 0;
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(MEM_ROOM_R + 0.15, 0.18, 8, 48), stone);
+  ring.rotation.x = Math.PI / 2; ring.position.y = 0.12;
+  const pool = new THREE.Mesh(new THREE.CircleGeometry(4.4, 40), new THREE.MeshBasicMaterial({ color: 0x5a7e96, transparent: true, opacity: 0.42, toneMapped: false }));
+  pool.rotation.x = -Math.PI / 2; pool.position.y = 0.05;
+  room.add(floor, ring, pool);
+  const nCol = 8;
+  for (let i = 0; i < nCol; i++) {
+    const a = (i / nCol) * Math.PI * 2 + Math.PI / nCol;
+    const x = Math.cos(a) * (MEM_ROOM_R - 0.55), z = Math.sin(a) * (MEM_ROOM_R - 0.55);
+    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 5.2, 10), stone);
+    col.position.set(x, 2.6, z);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.18, 10), wood);
+    cap.position.set(x, 5.28, z);
+    room.add(col, cap);
+    cols.push({ x: origin.x + x, z: origin.z + z, r: 0.4, h: 5.3 });
+  }
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(21.5, 32, 20, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshBasicMaterial({
+    map: makeDomeTex(), side: THREE.BackSide, depthWrite: true, toneMapped: false, color: 0xffffff,
+  }));
+  dome.position.y = 0.02; room.add(dome);
+  const starN = 280, starPos = new Float32Array(starN * 3);
+  for (let i = 0; i < starN; i++) {
+    const a = Math.random() * Math.PI * 2, el = 0.18 + Math.random() * 1.2;
+    const r = 19.6;
+    starPos[i * 3] = Math.cos(a) * Math.sin(el) * r;
+    starPos[i * 3 + 1] = Math.cos(el) * r + 0.4;
+    starPos[i * 3 + 2] = Math.sin(a) * Math.sin(el) * r;
+  }
+  const starGeo = new THREE.BufferGeometry(); starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+  const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xf2ead8, size: 0.07, transparent: true, opacity: 0, depthWrite: false, toneMapped: false }));
+  room.add(stars);
+  const aspect = 411 / 560, ph = 2.55, pw = ph * aspect;
+  const portrait = new THREE.Mesh(new THREE.PlaneGeometry(pw, ph), new THREE.MeshBasicMaterial({ color: 0xe8dcc0, toneMapped: false }));
+  const frameG = new THREE.Group();
+  const frameMat = new THREE.MeshLambertMaterial({ color: 0x4a3824, emissive: 0x1a1008, emissiveIntensity: 0.1 });
+  const t = 0.09, d = 0.1;
+  const top = new THREE.Mesh(new THREE.BoxGeometry(pw + t * 2, t, d), frameMat);
+  const bot = top.clone(); top.position.y = ph / 2 + t / 2; bot.position.y = -ph / 2 - t / 2;
+  const left = new THREE.Mesh(new THREE.BoxGeometry(t, ph, d), frameMat);
+  const right = left.clone(); left.position.x = -pw / 2 - t / 2; right.position.x = pw / 2 + t / 2;
+  portrait.position.z = 0.02;
+  const glow = new THREE.Mesh(new THREE.PlaneGeometry(pw * 2.4, ph * 2.2), new THREE.MeshBasicMaterial({
+    map: memFx().glow, transparent: true, opacity: 0.52, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, side: THREE.DoubleSide,
+  }));
+  glow.position.z = -0.15;
+  const plaque = new THREE.Mesh(new THREE.PlaneGeometry(2.55, 1.28), new THREE.MeshBasicMaterial({ map: memFx().plaque, toneMapped: false, transparent: false }));
+  plaque.position.set(0, -ph / 2 - 0.95, 0.04);
+  frameG.add(top, bot, left, right, portrait, glow, plaque);
+  frameG.position.set(0, 3.35, 0);
+  room.add(frameG);
+  const exitZ = -(MEM_ROOM_R - 1.55);
+  const eL = new THREE.Mesh(new THREE.BoxGeometry(0.38, 3.2, 0.46), stone); eL.position.set(-1.22, 1.6, exitZ);
+  const eR = eL.clone(); eR.position.x = 1.22;
+  const eLint = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.32, 0.5), stone); eLint.position.set(0, 3.22, exitZ);
+  const eGlow = new THREE.Mesh(new THREE.PlaneGeometry(1.95, 2.95), new THREE.MeshBasicMaterial({
+    map: memFx().doorGlow, transparent: true, opacity: 0.4, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false,
+  }));
+  eGlow.position.set(0, 1.55, exitZ);
+  const eSign = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 0.36), new THREE.MeshBasicMaterial({ map: memFx().sign, toneMapped: false }));
+  eSign.position.set(0, 3.58, exitZ + (exitZ > 0 ? 0.28 : -0.28));
+  room.add(eL, eR, eLint, eGlow, eSign);
+  cols.push({ x: origin.x - 1.22, z: origin.z + exitZ, r: 0.36, h: 3.2 }, { x: origin.x + 1.22, z: origin.z + exitZ, r: 0.36, h: 3.2 });
+  loadMemorialPortrait(portrait);
+  return { room, floor, dome, stars, frameG, portrait, glow, plaque, exitGlow: eGlow, cols, exit: { x: origin.x, z: origin.z + exitZ }, ph };
+}
 function ensureMemorial() {
   if (!memorialWanted() || !W?.scene || !W.L) return;
-  const { x, y, z } = memorialSpot();
+  if (!memorialWanted()) { disposeMemorial(); return; }
+  const door = doorSpot(), origin = memRoomOrigin();
   const m0 = W.memorial;
-  if (m0 && Math.hypot(m0.x - x, m0.z - z) < 0.05 && Math.abs((m0.y ?? 0) - y) < 0.05) { syncMemLegend(); return; }
-  disposeMemorial();
-  const root = new THREE.Group(); root.position.set(x, 0, z); root.name = 'memorial';
-  const fx = memFx();
-  const frameG = new THREE.Group(); frameG.position.set(0, y, 0);
-  const wood = new THREE.MeshBasicMaterial({ color: 0x2c2116, fog: false, toneMapped: false });
-  frameG.add(new THREE.Mesh(new THREE.BoxGeometry(2.42, 3.28, 0.12), wood));
-  const lip = new THREE.Mesh(new THREE.BoxGeometry(2.12, 2.94, 0.04), new THREE.MeshBasicMaterial({ color: 0xc4a46a, fog: false, toneMapped: false }));
-  lip.position.z = 0.07; frameG.add(lip);
-  const portrait = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 2.8), new THREE.MeshBasicMaterial({ color: 0x2a241c, fog: false, toneMapped: false }));
-  portrait.position.z = 0.1; portrait.name = 'mem-portrait'; frameG.add(portrait);
-  const plaque = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 0.64), new THREE.MeshBasicMaterial({ map: fx.plaque, transparent: true, fog: false, toneMapped: false, depthWrite: false }));
-  plaque.position.set(0, -2.05, 0.08); frameG.add(plaque);
-  root.add(frameG);
-  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: fx.glow, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.12, color: 0xffe6b0, fog: false }));
-  glow.position.set(0, y, 0); glow.scale.set(7.2, 7.2, 1); root.add(glow);
-  const geo = new THREE.PlaneGeometry(0.7, 1.05);
-  const spirits = [];
-  for (let i = 0; i < 16; i++) {
-    const mat = new THREE.MeshBasicMaterial({ map: fx.spirit, transparent: true, depthWrite: false, side: THREE.DoubleSide, opacity: 0.9, toneMapped: false, fog: false, color: new THREE.Color().setHSL(0.10 + (i % 4) * 0.016, 0.28, 0.8 + (i % 3) * 0.04) });
-    const s = new THREE.Mesh(geo, mat);
-    s.userData = { a0: (i / 16) * Math.PI * 2, r: 5.1 + ((i * 17) % 7) * 0.1 - 0.3, y: y - 2.2 - (i % 5) * 0.22, bob: i * 1.3 };
-    s.renderOrder = 2; root.add(s); spirits.push(s);
+  const doorKey = door.x.toFixed(2) + ',' + door.z.toFixed(2);
+  const roomKey = origin.x.toFixed(1) + ',' + origin.z.toFixed(1);
+  if (m0 && m0.doorKey === doorKey && m0.roomKey === roomKey && m0.doorRoot && m0.room) {
+    refreshMemSpirits();
+    return;
   }
-  W.scene.add(root);
-  W.memorial = { x, y, z, root, frameG, glow, plaque, spirits, portrait, loaded: !!W.memorialTex, fallback: false, ang: 0, hitR: 2.4, _uiT: 0, _glowK: -1 };
-  loadMemorialPortrait(portrait);
+  const keepInside = !!W.memInside;
+  disposeMemorial();
+  const builtDoor = buildMemDoor(door);
+  const builtRoom = buildMemRoom(origin);
+  W.scene.add(builtDoor.root, builtRoom.room);
+  if (W.camera && origin.z + 40 > (W.camera.far || 420)) W.camera.far = origin.z + 80;
+  W.memorial = {
+    doorRoot: builtDoor.root, doorGlow: builtDoor.glow, room: builtRoom.room,
+    floor: builtRoom.floor, dome: builtRoom.dome, stars: builtRoom.stars,
+    frameG: builtRoom.frameG, portrait: builtRoom.portrait, glow: builtRoom.glow, plaque: builtRoom.plaque,
+    exitGlow: builtRoom.exitGlow, doorCols: builtDoor.cols || [], roomCols: builtRoom.cols || [], cols: builtRoom.cols || [],
+    door, exit: builtRoom.exit, roomPos: origin, doorKey, roomKey,
+    x: door.x, y: 1.7, z: door.z,
+    loaded: !!W.memorialTex, fallback: false, ang: 0, _uiT: 0, _glowK: -1,
+    spiritMesh: null, orbits: [], posArr: null, spiritN: 0, spiritSig: '',
+  };
+  if (keepInside) {
+    W.memInside = true;
+    W.root?.classList.add('mem-room');
+    applyMemRoomLook();
+  }
+  refreshMemSpirits();
   syncMemLegend();
 }
+function refreshMemSpirits() {
+  const m = W?.memorial; if (!m?.room) return;
+  const list = listMemorialSpirits();
+  const sig = spiritSigOf(list);
+  const at = W.atl?.reveal;
+  const day = at?.d, night = at?.n || at?.d;
+  if (m.spiritSig === sig && m.spiritMesh && day) {
+    const u = m.spiritMesh.material?.uniforms;
+    if (u) { if (u.uDay) u.uDay.value = day; if (u.uNightTex) u.uNightTex.value = night || day; }
+    return;
+  }
+  if (m.spiritMesh) {
+    m.room.remove(m.spiritMesh);
+    m.spiritMesh.geometry?.dispose?.();
+    m.spiritMesh.material?.dispose?.();
+    m.spiritMesh = null;
+  }
+  m.orbits = []; m.posArr = null; m.spiritN = 0; m.spiritSig = sig;
+  const n = list.length;
+  if (!n || !day) return;
+  const A = W.app?.atlas?.(), sg = A?.segments?.reveal;
+  const texImg = day?.image, tw = texImg?.naturalWidth || texImg?.width || 0, th = texImg?.naturalHeight || texImg?.height || 0;
+  const P = new Float32Array(n * 3), R = new Float32Array(n * 4), S = new Float32Array(n * 2), An = new Float32Array(n * 4), Tn = new Float32Array(n * 4), X = new Float32Array(n * 2);
+  const orbits = [];
+  let written = 0;
+  const sc = (SCALE.reveal || 0.048) * 0.36;
+  for (let i = 0; i < n; i++) {
+    const p = list[i];
+    const hit = atlasHit(p), cell = hit?.cell, use = hit?.sg || sg;
+    if (!cell || !use || !(use.w > 0) || !(use.h > 0)) continue;
+    if (tw && th && (tw !== use.w || th !== use.h)) continue;
+    const [x, y, cw, ch] = cell;
+    if (!(cw > 0) || !(ch > 0) || x < 0 || y < 0 || x + cw > use.w + 0.5 || y + ch > use.h + 0.5) continue;
+    const k = written;
+    R.set([(x + 0.02) / use.w, 1 - (y + ch - 0.02) / use.h, (cw - 0.04) / use.w, (ch - 0.04) / use.h], k * 4);
+    S.set([cw * sc, ch * sc], k * 2);
+    const shell = MEM_SHELLS[k % MEM_SHELLS.length];
+    const inShell = Math.floor(k / MEM_SHELLS.length);
+    const perShell = Math.ceil(n / MEM_SHELLS.length);
+    const ph = (hash32(p.i) % 6283) / 1000;
+    const a0 = (inShell / Math.max(1, perShell)) * Math.PI * 2 + (k % MEM_SHELLS.length) * 0.37 + ph * 0.15;
+    const r = shell.r + ((hash32(p.i * 13) % 1000) / 1000 - 0.5) * 0.35;
+    const y0 = shell.y + ((hash32(p.i * 29) % 1000) / 1000 - 0.5) * 0.55;
+    const spd = shell.spd * (0.88 + (hash32(p.i * 7) % 1000) / 1000 * 0.24);
+    const wob = shell.wob * 0.85;
+    An.set([ph, 0, 0, wob * 0.55], k * 4);
+    Tn.set([1, 1, 1, 0], k * 4);
+    X.set([p.i, cell[5] ? 1 : 0], k * 2);
+    const cx = m.roomPos.x, cz = m.roomPos.z;
+    P.set([cx + Math.cos(a0) * r, y0, cz + Math.sin(a0) * r], k * 3);
+    orbits.push({ id: p.i, a: a0, r, y: y0, spd, wob, ph, x: P[k * 3], z: P[k * 3 + 2], hy: y0, h: ch * sc });
+    written++;
+  }
+  if (!written) return;
+  const geo = new THREE.InstancedBufferGeometry();
+  const base = new THREE.PlaneGeometry(1, 1); base.translate(0, 0.5, 0);
+  geo.index = base.index.clone(); geo.setAttribute('position', base.attributes.position.clone()); geo.setAttribute('uv', base.attributes.uv.clone());
+  base.dispose();
+  geo.instanceCount = written;
+  geo.setAttribute('iPos', new THREE.InstancedBufferAttribute(P, 3));
+  geo.setAttribute('iRect', new THREE.InstancedBufferAttribute(R, 4));
+  geo.setAttribute('iSize', new THREE.InstancedBufferAttribute(S, 2));
+  geo.setAttribute('iAnim', new THREE.InstancedBufferAttribute(An, 4));
+  geo.setAttribute('iTint', new THREE.InstancedBufferAttribute(Tn, 4));
+  geo.setAttribute('iMisc', new THREE.InstancedBufferAttribute(X, 2));
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: W.common.uTime, uHide: W.common.uHide, uNight: W.common.uNight, uLight: W.common.uLight,
+      uDay: { value: day }, uNightTex: { value: night || day },
+    },
+    vertexShader: MEM_VS, fragmentShader: MEM_FS,
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false; mesh.name = 'memorial-spirits';
+  m.room.add(mesh);
+  m.spiritMesh = mesh; m.orbits = orbits; m.posArr = P; m.spiritN = written; m.spiritSig = sig;
+  try { if (W.renderer && W.camera) W.renderer.compile(m.room, W.camera); } catch {}
+}
+function tickMemSpirits(dt) {
+  const m = W.memorial; if (!m?.spiritMesh || !m.orbits?.length || !m.posArr) return;
+  const arr = m.posArr, n = m.orbits.length, motion = W.motion, cx = m.roomPos.x, cz = m.roomPos.z;
+  const t = W.t;
+  for (let i = 0; i < n; i++) {
+    const o = m.orbits[i];
+    if (motion) o.a += o.spd * dt;
+    const x = cx + Math.cos(o.a) * o.r, z = cz + Math.sin(o.a) * o.r;
+    const y = o.y + (motion ? Math.sin(t * 0.65 + o.ph) * o.wob : 0);
+    arr[i * 3] = x; arr[i * 3 + 1] = y; arr[i * 3 + 2] = z;
+    o.x = x; o.z = z; o.hy = y;
+  }
+  m.spiritMesh.geometry.attributes.iPos.needsUpdate = true;
+}
+function memGardenItems() {
+  const extra = [];
+  if (W.meshes) for (const s of ['seed', 'plant', 'reveal']) if (W.meshes[s]) extra.push(W.meshes[s]);
+  return [
+    W.lilyPads, W.lilyBuds, W.grassTufts, W.flowers, W.pond, W.pondRim, W.pondUnder,
+    W.pineTrees, W.roundTrees, W.rocks, W.benchesMesh, W.plotSigns, W.plotSoil, W.plotEdge,
+    W.ground, W.thirstMesh, W.mist, W.ring, W.burst, W.ribbon, W.splash, W.mound, W.shadow, W.drop,
+    W.sunGlow, W.underCap, W.pondWall, W.pondPlug, W.pondLip, W.mole, W.skylight, W.shaft,
+    W.plotGlow, W.plotWash, W.sky, W.stars, W.moon, W.rain, W.rainRipples, W.cloudMesh, W.dirt,
+    W.pulse, W.underGrp, W.parts, ...(W.pulseMesh || []), ...extra,
+  ].filter(Boolean);
+}
+function applyMemRoomLook() {
+  if (!W?.memorial) return;
+  for (const o of memGardenItems()) o.visible = false;
+  if (W.memorial.doorRoot) W.memorial.doorRoot.visible = false;
+  if (W.memorial.room) W.memorial.room.visible = true;
+  W.root?.classList.add('mem-room');
+  W.root?.classList.remove('under');
+  if (W.common?.uUnder) W.common.uUnder.value = 0;
+  applyMemRoomSky();
+}
+function applyMemRoomSky() {
+  const m = W?.memorial; if (!m || !W.memInside) return;
+  const day = W.skyDay ?? 1, dusk = W.skyDusk || 0, night = day < 0.4;
+  if (W.sky) W.sky.visible = false;
+  if (W.stars) W.stars.visible = false;
+  if (W.moon) W.moon.visible = false;
+  if (W.sunGlow) W.sunGlow.visible = false;
+  if (W.mist) W.mist.visible = false;
+  if (m.stars) m.stars.material.opacity = night ? 0.85 : dusk > 0.25 ? 0.28 : 0.0;
+  if (m.floor) {
+    m.floor.material.color.set(night ? 0x4a4338 : 0xc4b49a);
+    m.floor.material.emissiveIntensity = night ? 0.14 : 0.05;
+  }
+  if (m.dome) m.dome.material.color.set(night ? 0x9aa3c4 : 0xffffff);
+  if (W.scene?.fog) {
+    if (!W._memFogSave) W._memFogSave = { near: W.scene.fog.near, far: W.scene.fog.far, color: W.scene.fog.color.clone(), bg: W.scene.background };
+    W.scene.fog.near = 18; W.scene.fog.far = 34;
+    W.scene.fog.color.set(night ? 0x16121c : 0xb8a890);
+    W.scene.background = W.scene.fog.color;
+  }
+  if (W.common?.uLight) W.common.uLight.value = night ? 0.78 : 0.96;
+}
+function restoreMemGardenLook(quiet) {
+  W.root?.classList.remove('mem-room');
+  if (W.memorial?.room) W.memorial.room.visible = false;
+  if (W.memorial?.doorRoot) W.memorial.doorRoot.visible = true;
+  if (W._memFogSave && W.scene?.fog) {
+    W.scene.fog.near = W._memFogSave.near;
+    W.scene.fog.far = W._memFogSave.far;
+    if (W._memFogSave.color) W.scene.fog.color.copy(W._memFogSave.color);
+    W.scene.background = W._memFogSave.bg ?? null;
+  }
+  W._memFogSave = null;
+  for (const o of memGardenItems()) {
+    if (o === W.plotGlow || o === W.plotWash) continue;
+    if (o === W.sky || o === W.stars || o === W.moon || o === W.sunGlow || o === W.mist) continue;
+    o.visible = true;
+  }
+  if (!quiet) {
+    try { applyUnderLook(); } catch {}
+    try { updateSky(true); } catch {}
+  }
+}
+function memFadeEl() { return W.root ? $('.wd-mem-fade', W.root) : null; }
+function playMemFade(then) {
+  const el = memFadeEl();
+  const finish = () => {
+    if (!W) return;
+    try { then(); } catch (err) { console.warn(err); }
+    if (W) W.last = performance.now();
+  };
+  if (!el || !W.motion) { finish(); return; }
+  el.hidden = false; el.setAttribute('aria-hidden', 'false');
+  const t1 = window.setTimeout(() => {
+    el.classList.add('on');
+    const t2 = window.setTimeout(() => {
+      finish();
+      requestAnimationFrame(() => {
+        el.classList.remove('on');
+        window.setTimeout(() => { if (el) { el.hidden = true; el.setAttribute('aria-hidden', 'true'); } }, 480);
+      });
+    }, 420);
+    if (W) W._memFadeT2 = t2;
+  }, 30);
+  if (W) W._memFadeT1 = t1;
+}
+function enterMemorial(opts = {}) {
+  if (!memorialWanted() || !W || W.memInside || W.memBusy) return false;
+  if (W.mode === 'form') return false;
+  ensureMemorial();
+  if (!W.memorial?.room) return false;
+  if (W.intro) finishIntro(true);
+  if (W.tour) finishTour(true);
+  closeCard(); closeMemorialCard(); findMenu(false); closeSheet(); closePops();
+  W.camHold = null; setCine?.(false);
+  W.memBusy = true;
+  W.memReturn = { x: W.pos.x, z: W.pos.y, yaw: W.yaw, pitch: W.pitch, dist: W.dist, hover: W.hover || 0 };
+  const go = () => {
+    try {
+      W.travel = null; W.sit = null; W.vel.set(0, 0); W.idle = 0; W.memView = false; W.flyIn = 0;
+      W.depth = 0; W.burrowArmed = false;
+      const ex = W.memorial.exit;
+      W.pos.set(ex.x, ex.z - 5.8);
+      W.yaw = 0; W.pitch = 0.22; W.dist = clampZoom(W.size.w < W.size.h ? 10.5 : 9.2);
+      if (W.player?.style?.mode === 'float') { W.hover = 1.35; W.flyBias = 0; }
+      else W.hover = 0;
+      W.memInside = true;
+      applyMemRoomLook();
+      try { snapCam(); } catch {}
+      W.last = performance.now();
+      memNearUI();
+    } finally { W.memBusy = false; }
+  };
+  if (opts.instant || !W.motion) go();
+  else playMemFade(go);
+  return true;
+}
+function exitMemorial(opts = {}) {
+  if (!W) return false;
+  if (!W.memInside) return false;
+  if (W.memBusy && !opts.force) return false;
+  closeMemorialCard();
+  W.memBusy = true;
+  const go = () => {
+    try {
+      const r = W.memReturn, d = W.memorial?.door;
+      W.memInside = false;
+      W.travel = null; W.vel.set(0, 0); W.sit = null;
+      let x = r?.x, z = r?.z;
+      if (x == null || z == null) { x = d ? d.x : 0; z = d ? d.z + 2.5 : 0; }
+      if (d && Math.abs(x - d.x) < 1.25 && Math.abs(z - d.z) < 0.95) z = d.z + 2.5;
+      W.pos.set(x, z);
+      if (r) {
+        W.yaw = r.yaw; W.pitch = r.pitch; W.dist = clampZoom(r.dist);
+        if (W.player?.style?.mode === 'float') W.hover = Math.max(0.8, r.hover || 1.2);
+        else W.hover = 0;
+      } else {
+        W.yaw = 0; W.pitch = 0.42;
+        if (W.player?.style?.mode !== 'float') W.hover = 0;
+      }
+      W.depth = 0;
+      W.memDoorCool = (W.t || 0) + 1.2;
+      restoreMemGardenLook();
+      try { snapCam(); } catch {}
+      W.last = performance.now();
+      memNearUI();
+    } finally { W.memBusy = false; }
+  };
+  if (opts.instant || !W.motion) go();
+  else playMemFade(go);
+  return true;
+}
+function maybeEnterMemorialQuery() {
+  if (!W || W.memInside || W.memBusy || W._memAuto) return;
+  if (W.mode === 'form' || !memorialWanted() || !memorialOpenQuery()) return;
+  if (!W.memorial?.room || !W.player) return;
+  W._memAuto = true;
+  if (W.intro) finishIntro(true);
+  if (W.tour) finishTour(true);
+  enterMemorial({ instant: true });
+}
+function collideMem() {
+  const P = W.pos, m = W.memorial, c = m?.roomPos; if (!P || !c) return;
+  let x = P.x, z = P.y;
+  const dx = x - c.x, dz = z - c.z, d = Math.hypot(dx, dz);
+  const maxR = MEM_ROOM_R - 0.55;
+  if (d > maxR) {
+    const k = maxR / (d || 1);
+    x = c.x + dx * k; z = c.z + dz * k;
+  }
+  const st = W.player?.style;
+  if (st?.mode !== 'float') {
+    for (const col of m.cols || []) {
+      if (col.z < (m.exit?.z || 0) - 80) continue;
+      const ex = x - col.x, ez = z - col.z, ed = Math.hypot(ex, ez), min = (col.r || 0.38) + 0.28;
+      if (ed < min && ed > 1e-4) { x = col.x + ex / ed * min; z = col.z + ez / ed * min; }
+    }
+  }
+  P.x = x; P.y = z;
+  if (W.player) W.player.a.inWater = false;
+}
+function memDoorVolume(px, pz, ox, oz, acrossW, throughW) {
+  return Math.abs(px - ox) < acrossW && Math.abs(pz - oz) < throughW;
+}
+function tickMemDoors() {
+  if (!W.memorial || W.memBusy || W.intro || W.tour || W.mode === 'form' || W.camHold) return;
+  if (W.memDoorCool && W.t < W.memDoorCool) return;
+  if (W.memInside) {
+    const e = W.memorial.exit;
+    if (e && memDoorVolume(W.pos.x, W.pos.y, e.x, e.z, 1.15, 0.72)) exitMemorial();
+  } else {
+    const d = W.memorial.door;
+    if (d && memDoorVolume(W.pos.x, W.pos.y, d.x, d.z, 1.15, 0.72)) {
+      if (isSeed() && burrowing()) {
+        if (!W._memBurrowHint || W.t - W._memBurrowHint > 3.2) {
+          W._memBurrowHint = W.t;
+          toast('Surface to enter the memorial');
+        }
+        return;
+      }
+      enterMemorial();
+    }
+  }
+}
 function tickMemorial(dt) {
-  const m = W?.memorial; if (!m) return;
-  const still = !W.motion;
-  if (!still) m.ang = (m.ang + dt * 0.16) % (Math.PI * 2);
-  const cam = W.camera, t = W.t * 1.1;
-  const dx = cam.position.x - m.x, dy = cam.position.y - m.y, dz = cam.position.z - m.z;
-  m.frameG.rotation.y = Math.atan2(dx, dz);
-  m.frameG.rotation.x = clamp(Math.atan2(dy, Math.hypot(dx, dz)), -0.4, 0.4);
-  for (const s of m.spirits) {
-    const u = s.userData, a = u.a0 + m.ang;
-    const y = u.y + (still ? 0 : Math.sin(t + u.bob) * 0.14);
-    s.position.set(Math.cos(a) * u.r, y, Math.sin(a) * u.r);
-    s.rotation.y = Math.atan2(cam.position.x - (m.x + s.position.x), cam.position.z - (m.z + s.position.z));
+  const m = W?.memorial;
+  if (!memorialWanted()) { if (m) disposeMemorial(); return; }
+  if (!m) { ensureMemorial(); return; }
+  maybeEnterMemorialQuery();
+  if (m.doorGlow) {
+    const k = 0.32 + (W.motion ? Math.sin(W.t * 0.55) * 0.06 : 0);
+    if (Math.abs(k - (m._glowK || -1)) > 0.01) { m.doorGlow.material.opacity = k; if (m.exitGlow) m.exitGlow.material.opacity = k + 0.04; m._glowK = k; }
   }
-  const day = typeof W.skyDay === 'number' ? W.skyDay : (W.night ? 0 : 1);
-  const k = Math.max(0, Math.min(1, (1 - day) * 0.85 + (W.skyDusk || 0) * 0.25));
-  if (m.glow?.material && Math.abs(k - (m._glowK ?? -1)) > 0.02) {
-    m._glowK = k;
-    m.glow.material.opacity = 0.1 + k * 0.5;
+  if (m.frameG && W.camera && W.memInside) {
+    const dx = W.camera.position.x - (m.roomPos.x);
+    const dz = W.camera.position.z - (m.roomPos.z);
+    m.frameG.rotation.y = Math.atan2(dx, dz);
   }
-  m._uiT = (m._uiT || 0) + dt;
-  if (m._uiT > 0.15) { m._uiT = 0; memNearUI(); }
+  if (W.memInside) tickMemSpirits(dt);
+  tickMemDoors();
+  if ((W.t - (m._uiT || 0)) > 0.18) { m._uiT = W.t; memNearUI(); }
 }
 function syncMemLegend() {
   const el = $('.wd-mem-leg', W?.root);
   if (el) el.hidden = !(memorialWanted() && W.memorial);
 }
 function memNearUI() {
-  const b = $('.wd-mem-btn', W?.root);
-  if (!b) return;
-  if (!W || W.mode === 'form' || W.intro || burrowing() || W.sit || sheetIsOpen() || W.overOn || !!$('.wd-pv', W.root)) { b.hidden = true; return; }
-  const m = W.memorial, open = $('.wd-mem', W.root) && !$('.wd-mem', W.root).hidden;
-  const d = m ? Math.hypot(W.pos.x - m.x, W.pos.y - m.z) : 99;
-  b.hidden = !m || open || !(W.memView || d < POND_R + 8);
+  const b = $('.wd-mem-btn', W?.root); if (!b || !W?.root) return;
+  const open = $('.wd-mem', W.root) && !$('.wd-mem', W.root).hidden;
+  const leave = $('[data-mem="leave"]', b);
+  const read = $('[data-mem="open"]', b);
+  let show = false, showLeave = false, showRead = false;
+  if (W.memInside && W.memorial) {
+    const c = W.memorial.roomPos, d = Math.hypot(W.pos.x - c.x, W.pos.y - c.z);
+    showRead = !open && d < 6.5;
+    showLeave = !open;
+    show = showRead || showLeave;
+  } else if (!open && W.memorial?.door) {
+    const d = Math.hypot(W.pos.x - W.memorial.door.x, W.pos.y - W.memorial.door.z);
+    showRead = false;
+    show = false;
+    if (d < 4.2) show = false;
+  }
+  if (leave) leave.hidden = !showLeave;
+  if (read) read.hidden = !showRead;
+  b.hidden = !show || open;
 }
 function goMemorial() {
   if (!W) return;
+  if (W.memInside && W.memorial?.roomPos) {
+    const c = W.memorial.roomPos;
+    W.yaw = Math.atan2(W.pos.x - c.x, W.pos.y - c.z);
+    findMenu(false);
+    return;
+  }
   if (!W.memorial && memorialWanted()) ensureMemorial();
-  const m = W.memorial, pond = W.L?.pond; if (!m || !pond) return;
+  const m = W.memorial, d = m?.door; if (!d) return;
   closeCard(); closeMemorialCard(); findMenu(false); closeSheet(); closePops();
   if (W.intro) finishIntro(true);
   if (W.tour) finishTour(true);
   setCine(false);
   W.camHold = null;
-  const px = pond.x, pz = pond.z + POND_R + 3.4, yaw = 0;
-  const pitch = 0.16, dist = W.size.w < W.size.h ? 14 : 12.5;
+  const px = d.x, pz = d.z + 2.55, yaw = 0;
+  const pitch = 0.42, dist = W.size.w < W.size.h ? 9.5 : 8.2;
   const finish = () => {
     W.sit = null; W.idle = 0; W.flyIn = 0; W.travel = null; W.vel.set(0, 0);
     W.pos.set(px, pz); W.yaw = yaw; W.pitch = pitch; W.dist = clampZoom(dist);
-    W.memView = true;
+    W.memView = false;
     if (W.player?.style?.mode === 'float') { W.depth = 0; W.hover = Math.min(Math.max(W.hover || 0, 1.2), 3.2); W.flyBias = 0; }
     else { W.depth = 0; if (!isSeed()) W.hover = 0; }
     try { collide(); snapCam(); applyUnderLook(); updatePlot(); memNearUI(); } catch {}
   };
   const span = Math.hypot(px - W.pos.x, pz - W.pos.y);
-  const instant = reduce() || !W.motion || span < 4;
+  const instant = !W.motion || span < 4;
   W.sit = null; W.idle = 0; W.vel.set(0, 0);
   if (instant) { finish(); return; }
-  W.memView = true;
   W.travel = {
     t: 0, dur: clamp(0.55 + span * 0.01, 0.7, 1.3),
     from: { x: W.pos.x, z: W.pos.y, yaw: W.yaw, pitch: W.pitch, dist: W.distCur ?? W.dist },
@@ -3505,27 +4029,120 @@ function goMemorial() {
   };
 }
 function openMemorialCard() {
-  if (!W) return;
-  closeCard(); findMenu(false); closeSheet(); closePops();
   const el = $('.wd-mem', W.root); if (!el) return;
-  el.hidden = false; memNearUI();
+  el.hidden = false;
+  memNearUI();
 }
 function closeMemorialCard() {
-  const el = $('.wd-mem', W?.root); if (el) el.hidden = true;
-  if (W) memNearUI();
+  const el = $('.wd-mem', W.root); if (el) el.hidden = true;
+  memNearUI();
 }
 function pickMemorial(cx, cy) {
   const m = W?.memorial; if (!m || W.mode === 'form' || burrowing()) return false;
-  V.set(m.x, m.y, m.z).project(W.camera);
-  if (V.z >= 1 || V.z <= -1) return false;
-  const d = Math.hypot((V.x + 1) / 2 * W.size.w - cx, (1 - V.y) / 2 * W.size.h - cy);
-  if (d < 72 && Math.hypot(W.pos.x - m.x, W.pos.y - m.z) < 48) { openMemorialCard(); return true; }
+  if (W.memInside && m.frameG) {
+    V.set(m.roomPos.x, 3.35, m.roomPos.z).project(W.camera);
+    if (V.z < 1 && V.z > -1) {
+      const d = Math.hypot((V.x + 1) / 2 * W.size.w - cx, (1 - V.y) / 2 * W.size.h - cy);
+      if (d < 80) { openMemorialCard(); return true; }
+    }
+    return false;
+  }
+  if (m.door) {
+    V.set(m.door.x, 2.2, m.door.z).project(W.camera);
+    if (V.z < 1 && V.z > -1) {
+      const d = Math.hypot((V.x + 1) / 2 * W.size.w - cx, (1 - V.y) / 2 * W.size.h - cy);
+      if (d < 56 && Math.hypot(W.pos.x - m.door.x, W.pos.y - m.door.z) < 14) {
+        toast('Walk through the doorway to enter the memorial');
+        return true;
+      }
+    }
+  }
   return false;
 }
+function updateMemLabels() {
+  const box = $('.wd-labels', W.root); if (!box) return;
+  if (!W.memorial?.orbits || W.mode === 'form') { box.innerHTML = ''; W.lab = []; W.labKey = 'mem-empty'; return; }
+  const cand = [];
+  for (const o of W.memorial.orbits) {
+    const d = Math.hypot(o.x - W.pos.x, o.z - W.pos.y);
+    if (d < 3.8 && o.id !== W.pid) cand.push([d, o]);
+  }
+  cand.sort((a, b) => a[0] - b[0]);
+  const show = cand.slice(0, 3).map(([, o]) => ({ id: o.id, x: o.x, z: o.z, hover: o.hy, h: o.h || 0.8, bob: 0, ph: 0, seg: 'reveal', mem: true }));
+  if (W.pid && W.player?.p) {
+    const ph = W.player.h || 1, py = (W.player.body?.position.y || 0) - (W.player.pivotC ? ph / 2 : 0);
+    show.unshift({ id: W.pid, x: W.pos.x, z: W.pos.y, hover: py, h: ph, bob: 0, ph: 0, seg: W.player.p.seg, you: true });
+  }
+  const key = show.map((c) => c.id + (c.you ? 'Y' : 'M')).join(',') + '|mem';
+  if (key !== W.labKey) {
+    W.labKey = key; box.innerHTML = '';
+    W.lab = show.map((c) => {
+      const b = document.createElement('button');
+      b.className = 'wd-lab s-' + c.seg + (c.you ? ' you' : '');
+      b.dataset.id = c.id; b.type = 'button';
+      if (c.you) b.classList.add('you');
+      if (c.mem) b.dataset.memlab = '1';
+      const p = W.app.byId().get(c.id);
+      b.textContent = c.you ? ('You · ' + labelText(p)) : ('#' + c.id + ' · Spirit');
+      box.appendChild(b);
+      return { el: b, c };
+    });
+  }
+  const { pad, boxes, w: sw, h: sh } = labelSafe();
+  for (const item of W.lab || []) {
+    const { el, c } = item;
+    if (c.you && W.player) {
+      c.x = W.pos.x; c.z = W.pos.y; c.h = (W.player.h || 1);
+      c.hover = (W.player.body?.position.y || 0) - (W.player.pivotC ? c.h / 2 : 0);
+    } else if (c.mem) {
+      const o = W.memorial.orbits.find((x) => x.id === c.id);
+      if (o) { c.x = o.x; c.z = o.z; c.hover = o.hy; c.h = o.h || 0.8; }
+    }
+    const wy = c.hover + c.h + 0.35;
+    V.set(c.x, wy, c.z); V.applyMatrix4(W.camera.matrixWorldInverse);
+    if (V.z > -0.2) { el.style.display = 'none'; continue; }
+    V.set(c.x, wy, c.z).project(W.camera);
+    if (V.z < -1 || V.z > 1) { el.style.display = 'none'; continue; }
+    const ax = (V.x + 1) / 2 * sw, ay = (1 - V.y) / 2 * sh;
+    if (ax < -36 || ax > sw + 36 || ay < -36 || ay > sh + 36) { el.style.display = 'none'; continue; }
+    el.style.display = ''; el.style.maxWidth = Math.max(48, pad.r - pad.l) + 'px';
+    const lw = Math.min(el.offsetWidth || 80, Math.max(48, pad.r - pad.l)), lh = el.offsetHeight || 24;
+    const p = placeLab(ax, ay, lw, lh, pad, boxes);
+    if (!p) { el.style.display = 'none'; continue; }
+    el.style.transform = 'translate(' + p.x.toFixed(1) + 'px,' + p.y.toFixed(1) + 'px)';
+    const edge = ax < 0 || ax > sw || ay < 0 || ay > sh, fade = p.tight || p.d > 100 || edge;
+    el.style.opacity = fade ? '0.62' : '1';
+    el.style.pointerEvents = (c.mem || (fade && (p.d > 130 || edge))) ? 'none' : '';
+    boxes.push({ l: p.x - 4, t: p.y - 4, r: p.x + lw + 4, b: p.y + lh + 4 });
+  }
+}
+function paintMemMap(g) {
+  const c = W.memorial?.roomPos; if (!c || !g) return;
+  g.fillStyle = '#1c1814'; g.fillRect(0, 0, 160, 160);
+  const [cx, cz] = toMap(c.x, c.z);
+  const [rx] = toMap(c.x + MEM_ROOM_R, c.z);
+  const rad = Math.abs(rx - cx);
+  g.fillStyle = '#3a332b'; g.beginPath(); g.arc(cx, cz, rad, 0, 7); g.fill();
+  g.strokeStyle = '#c4a46a'; g.lineWidth = 1.6; g.beginPath(); g.arc(cx, cz, rad, 0, 7); g.stroke();
+  const [px, pz] = toMap(c.x, c.z);
+  g.fillStyle = '#d8c08a'; g.beginPath(); g.arc(px, pz, 3.2, 0, 7); g.fill();
+  if (W.memorial.exit) {
+    const [ex, ez] = toMap(W.memorial.exit.x, W.memorial.exit.z);
+    g.strokeStyle = '#e8d8b0'; g.lineWidth = 1.4; g.strokeRect(ex - 4, ez - 2, 8, 4);
+  }
+}
+
 
 function collide() {
   const pl = W.player; if (!pl) return; const st = pl.style, B = W.L.bounds, P = W.pos, pr = 0.35, L = W.L;
+  if (W.memInside) { collideMem(); return; }
   P.x = clamp(P.x, B.minX - 4, B.maxX + 4); P.y = clamp(P.y, B.minZ - 4, B.maxZ + 4);
+  if (W.memorial?.door && st.mode !== 'float') {
+    for (const col of W.memorial.doorCols || []) {
+      const ex = P.x - col.x, ez = P.y - col.z, ed = Math.hypot(ex, ez), min = (col.r || 0.38) + 0.28;
+      if (ed < min && ed > 1e-4) { P.x = col.x + ex / ed * min; P.y = col.z + ez / ed * min; }
+    }
+  }
   const dx = P.x - L.pond.x, dz = P.y - L.pond.z, dp = Math.hypot(dx, dz);
   pl.a.inWater = dp < POND_R - 0.3;
   if (st.mode === 'float') return; // spirits drift over everything
@@ -3627,10 +4244,24 @@ function installDebugHooks() {
       window.__worldPos = () => ({ x: +W.pos.x, z: +W.pos.y, vel: +Math.hypot(W.vel.x, W.vel.y), sit: !!W.sit, travel: !!W.travel, intro: !!W.intro, cine: !!W.cine, keys: [...W.keys], hover: +(W.hover || 0) });
       window.__worldSkyZone = () => ({ hour: skyHour() });
       window.__worldMemorial = () => {
-        const m = W?.memorial;
-        return { wanted: memorialWanted(), on: !!m, x: m ? +m.x.toFixed(2) : null, y: m ? +m.y.toFixed(2) : null, z: m ? +m.z.toFixed(2) : null, spirits: m?.spirits?.length || 0, loaded: !!m?.loaded, fallback: !!m?.fallback, visible: m?.root?.visible !== false, ang: m ? +m.ang.toFixed(3) : 0, glow: m?.glow ? +(m.glow.material.opacity || 0).toFixed(3) : 0, memView: !!W.memView };
+        const m = W?.memorial, d = m?.door, c = m?.roomPos;
+        const info = W.renderer?.info?.render;
+        return {
+          wanted: memorialWanted(), on: !!m, inside: !!W.memInside, busy: !!W.memBusy,
+          x: d ? +d.x.toFixed(2) : null, y: m ? 1.7 : null, z: d ? +d.z.toFixed(2) : null,
+          door: d ? { x: +d.x.toFixed(2), z: +d.z.toFixed(2) } : null,
+          room: c ? { x: +c.x.toFixed(2), z: +c.z.toFixed(2) } : null,
+          exit: m?.exit ? { x: +m.exit.x.toFixed(2), z: +m.exit.z.toFixed(2) } : null,
+          spirits: m?.spiritN || 0, spiritSig: m?.spiritSig || '',
+          loaded: !!m?.loaded, fallback: !!m?.fallback,
+          visible: W.memInside ? m?.room?.visible !== false : m?.doorRoot?.visible !== false,
+          jsMs: +(W.jsMs || 0).toFixed(2), calls: info?.calls ?? null, tris: info?.triangles ?? null,
+          fps: W.fps, fade: !!$('.wd-mem-fade.on', W.root),
+        };
       };
       window.__worldGoMemorial = () => { goMemorial(); return window.__worldMemorial?.(); };
+      window.__worldEnterMemorial = (instant) => { enterMemorial({ instant: instant !== false }); return window.__worldMemorial?.(); };
+      window.__worldExitMemorial = (instant) => { exitMemorial({ instant: instant !== false, force: true }); return window.__worldMemorial?.(); };
       window.__worldCamHold = (on, px, py, pz, lx, ly, lz) => {
         if (!W) return null;
         if (!on) { W.camHold = null; try { snapCam(); } catch {} return { hold: false }; }
@@ -4148,7 +4779,6 @@ function tickWorld(now) {
       if (l > 0.18 || W.flyHold || K.has(' ') || K.has('c') || K.has('z') || K.has('r')) { W.sit = null; sitUI(); }
       else { ix = 0; iy = 0; W.vel.set(0, 0); }
     }
-    if (W.memView && !W.travel && (l > 0.18 || W.pointers.size || W.joy || W.flyHold)) W.memView = false;
     if (W.travel) { ix = 0; iy = 0; l = 0; W.vel.set(0, 0); }
     const st = pl.style, run = K.has('shift') || (W.joy && Math.hypot(W.joy.x, W.joy.y) > 0.88), base = 5.6 * st.speed * (run ? 1.9 : 1) * paceOf(st, pl.a);
     const sy = Math.sin(W.yaw), cy = Math.cos(W.yaw);
@@ -4347,6 +4977,7 @@ function tickBurst() {
   b.rotation.y += 0.01;
 }
 function tickRain(dt) {
+  if (W.memInside) { if (W.rain) W.rain.visible = false; return; }
   const mesh = W.rain; if (!mesh) return;
   const on = W.wx === 'rain' && !burrowing() && W.mode !== 'form' && W.motion;
   mesh.visible = on; W.splash.visible = on;

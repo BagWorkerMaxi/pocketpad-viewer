@@ -123,7 +123,7 @@ Zoom can go in close, to a first-person-ish shoulder view. Any nearby sprite —
 
 ## Community memorial (flag-gated)
 
-A quiet, unofficial tribute may appear in the sky above the central pond: a framed portrait of Warren Buffett (1930–2026) hovering high enough not to block the walkway, with a few generic lights drifting slowly in a ring around it. Find → Memorial looks up at it. It is a community memorial from visitors to this garden. It is not official, and it is not affiliated with Warren Buffett, his family, Berkshire Hathaway, or Pocket Pad. There is no token, advertisement, or promotional link attached to it.
+A quiet, unofficial tribute may appear as a doorway near the central pond. Walking or flying through the door leads to a calm memorial room, where a framed portrait of Warren Buffett (1930–2026) hangs at the centre and every spirit Pocket in the garden drifts slowly in layered orbits around it. Find → Memorial takes you to the door. The optional share query `?memorial=1` opens already inside the room. Spirit art is shown without owner names or wallets. It is a community memorial from visitors to this garden. It is not official, and it is not affiliated with Warren Buffett, his family, Berkshire Hathaway, or Pocket Pad. There is no token, advertisement, or promotional link attached to it.
 
 The feature is gated by `MEMORIAL_ENABLED` in `world.js` (and can be hidden with `?memorial=0`). It stays off in production until the owner approves turning it on.
 
