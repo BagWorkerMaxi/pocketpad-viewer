@@ -120,6 +120,15 @@ Zoom can go in close, to a first-person-ish shoulder view. Any nearby sprite —
 - Hidden tabs do not poll. Coming back refreshes live owners once.
 - Multiplayer is off on the public preview until a Cloudflare Worker is deployed and `CFG.MP_URL` is set (the owner must approve that login and deploy). Local testing uses `node multiplayer/dev-server.mjs`. The free Workers plan’s daily request budget is tight for a packed room moving all day — see `multiplayer/README.md` for the maths. Name tags are unverified “roaming as #N” labels, not proof of identity.
 
+
+## Community memorial (flag-gated)
+
+A quiet, unofficial tribute may appear on a small clearing at the eastern edge of the garden: a framed portrait of Warren Buffett (1930–2026) on a modest plinth, with a few generic lights drifting slowly in a ring. It is a community memorial from visitors to this garden. It is not official, and it is not affiliated with Warren Buffett, his family, Berkshire Hathaway, or Pocket Pad. There is no token, advertisement, or promotional link attached to it.
+
+The feature is gated by `MEMORIAL_ENABLED` in `world.js` (and can be hidden with `?memorial=0`). It stays off in production until the owner approves turning it on.
+
+Portrait credit: U.S. International Trade Administration, 17 April 2015, public domain (U.S. government work, 17 U.S.C. § 105). Source: Wikimedia Commons, “Warren Buffett at the 2015 SelectUSA Investment Summit (cropped),” https://commons.wikimedia.org/wiki/File:Warren_Buffett_at_the_2015_SelectUSA_Investment_Summit_(cropped).jpg . A compressed WebP copy lives at `public/memorial/buffett.webp`. See `public/memorial/ATTRIBUTION.txt`.
+
 ## Credits
 
 - **three.js** r170, MIT License — [license text](public/vendor/three-LICENSE.txt), https://threejs.org

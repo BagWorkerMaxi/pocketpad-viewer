@@ -21,7 +21,7 @@
 // UI: skeleton() builds the HUD. Prefs stay in localStorage under world:* keys. Share links
 //   are /w/world/<id>?at=&look= and get a World-specific Open Graph card from api/og-world.js.
 import * as THREE from './vendor/three.module.min.js';
-import { SUPPLY, CELL, POND_R, hash32, rng, stateOf, timeLeft, styleFor, animate, paceOf, layout, patchLayout, attrOf } from './world-data.js?v=20261202a';
+import { SUPPLY, CELL, POND_R, hash32, rng, stateOf, timeLeft, styleFor, animate, paceOf, layout, patchLayout, attrOf } from './world-data.js?v=20261202m';
 
 // Tunable constants — documented in WORLD.md. Keep these cheap so mid-range phones stay smooth.
 const CFG = {
@@ -36,6 +36,9 @@ const CFG = {
 };
 
 const MP_ENABLED = false;
+// Preview flag for the quiet community memorial. Set false to hide; ?memorial=0 also hides it.
+// Leave this false on production until the owner approves shipping it.
+const MEMORIAL_ENABLED = true;
 
 const FOG_GLSL = `float worldFog(float dist, float near, float far){
   float t = clamp((dist - near) / max(far - near, 0.001), 0.0, 1.0);
@@ -186,7 +189,7 @@ export function syncWorld() { // called when live owners or states arrive, so pl
   const prev = W.liveSnap;
   const moved = relayout();
   if (W.meshes) { buildPockets(); drawMapBase(); refreshYou(); updateThirstGlow(); }
-  if (moved) W.plotKey = null;
+  if (moved) { W.plotKey = null; if (memorialWanted()) ensureMemorial(); }
   const next = snapLive();
   if (prev) noteLiveChanges(prev, next);
   W.liveSnap = next;
@@ -237,10 +240,17 @@ function skeleton(root) {
     </div>
     <div class="wd-find-menu" hidden role="menu" aria-label="Find a Pocket"></div>
     <canvas class="wd-map" width="160" height="160" aria-label="Mini-map. Tap to jump there."></canvas>
-    <p class="wd-legend" aria-hidden="true"><span><i class="you"></i>You</span><span><i class="home"></i>Home</span><span><i class="pond"></i>Pond</span></p>
+    <p class="wd-legend" aria-hidden="true"><span><i class="you"></i>You</span><span><i class="home"></i>Home</span><span><i class="pond"></i>Pond</span><span class="wd-mem-leg" hidden><i class="mem"></i>Memorial</span></p>
     <small class="wd-map-hint">Tap to jump<span class="wd-map-hint-more"> · scroll to zoom</span></small>
   </div>
   <div class="wd-sit" hidden><button type="button" class="wd-mini" data-sit>Sit on the bench</button></div>
+  <div class="wd-mem-btn" hidden><button type="button" class="wd-mini" data-mem="open">Read the plaque</button></div>
+  <div class="wd-mem" hidden role="dialog" aria-labelledby="wd-mem-title">
+    <button class="wd-x" type="button" data-mem="close" aria-label="Close">${ICON.close}</button>
+    <h2 id="wd-mem-title">Warren Buffett · 1930–2026</h2>
+    <p>A quiet tribute from visitors to this garden. This memorial is from the community. It is not official, and it is not affiliated with Warren Buffett, his family, Berkshire Hathaway, or Pocket Pad.</p>
+    <p class="cred">Portrait: U.S. International Trade Administration, 2015. Public domain (U.S. government work).</p>
+  </div>
   <div class="wd-joy" aria-hidden="true"><i></i></div>
   <div class="wd-fly" hidden><button type="button" data-fly="1" aria-label="Fly higher">▲</button><button type="button" data-fly="-1" aria-label="Fly lower">▼</button></div>
   <p class="wd-help"></p>
@@ -852,6 +862,8 @@ function mount(root, app, hooks) {
   }
   boot(true, 'Laying the plots…', 0.16);
   buildStatic();
+  if (memorialWanted()) ensureMemorial();
+  syncMemLegend();
   bindUI(sig);
   resize(); addEventListener('resize', resize, sig); visualViewport?.addEventListener('resize', resize, sig);
   // iOS: the new size is not always laid out when orientationchange/resize fires, so measure again a moment later
@@ -1391,6 +1403,7 @@ function applyUnderLook() {
   if (!on && W.scene) W.scene.background = null;
   W.root.classList.toggle('under', on);
   if (W.common?.uUnder) W.common.uUnder.value = on ? 1 : 0;
+  if (W.memorial?.root) W.memorial.root.visible = !on;
   if (on) updateLabels();
   updateCut();
   if (on) applyUnderFog();
@@ -2435,7 +2448,7 @@ function tickPulses() {
   }
 }
 function closePops() {
-  closeThirst(); closeOverview();
+  closeThirst(); closeOverview(); closeMemorialCard();
 }
 function closeThirst() {
   const el = $('.wd-thirst', W?.root); if (el) el.hidden = true;
@@ -2610,6 +2623,7 @@ function findMenu(show) {
   add('Thirsty plants', showThirstList);
   add('Garden overview', openOverview);
   add('Tour the garden', startTour);
+  if (memorialWanted()) add('Memorial', goMemorial);
   const plot = walletIdsHere();
   if (plot) add(`Other Pockets here (${plot.n})`, showWalletList);
   add(W.cine ? 'Show the controls' : 'Hide the controls', () => setCine(!W.cine, !W.cine));
@@ -2623,7 +2637,7 @@ function nearBench() {
 }
 function sitUI() {
   const el = $('.wd-sit', W.root); if (!el) return;
-  const blocked = W.mode === 'form' || burrowing() || !!$('.wd-pv', W.root) || !!W.overOn || ($('.wd-thirst', W.root) && !$('.wd-thirst', W.root).hidden) || sheetIsOpen();
+  const blocked = W.mode === 'form' || burrowing() || !!$('.wd-pv', W.root) || !!W.overOn || ($('.wd-thirst', W.root) && !$('.wd-thirst', W.root).hidden) || sheetIsOpen() || ($('.wd-mem', W.root) && !$('.wd-mem', W.root).hidden);
   if (blocked) { el.hidden = true; return; }
   const b = W.sit || nearBench();
   el.hidden = !b;
@@ -2675,6 +2689,8 @@ function bindUI(sig) {
     else if (act === 'play-mp') { setMpPref(true); toast(mpUrl() ? 'Multiplayer on — others appear as roaming as #N (unverified)' : 'Multiplayer is offline right now. The garden still works.'); }
   }, sig);
   $('[data-sit]', r)?.addEventListener('click', (e) => { e.preventDefault(); sitToggle(); }, sig);
+  $('[data-mem="open"]', r)?.addEventListener('click', (e) => { e.preventDefault(); openMemorialCard(); }, sig);
+  $('[data-mem="close"]', r)?.addEventListener('click', (e) => { e.preventDefault(); closeMemorialCard(); }, sig);
   addEventListener('pointerdown', (e) => { if (!e.target.closest?.('.wd-find-menu, .wd-find')) findMenu(false); }, sig);
   addEventListener('click', (e) => { if (!e.target.closest?.('.wd-find-menu, .wd-find')) findMenu(false); }, sig);
 
@@ -2732,7 +2748,7 @@ function bindUI(sig) {
   addEventListener('keydown', (e) => { if (W?.intro || W?.tour) { if (e.key === 'Escape' || (!typing(e) && e.key !== 'Shift' && e.key !== 'Control' && e.key !== 'Alt' && e.key !== 'Meta' && e.key !== 'Tab')) { skipCineAll(); e.preventDefault(); } return; } if (sheetIsOpen()) { if (e.key === 'Escape') { closeSheet(); e.preventDefault(); } else if (e.key === 'Tab') trapSheetTab(e); return; } const pv = $('.wd-pv', r); if (pv) { if (e.key === 'Escape') { closePhotoPreview(); e.preventDefault(); } else if (e.key === 'Tab') trapTabIn(pv, e); return; } if (W?.overOn) { const ov = $('.wd-over', r); if (e.key === 'Escape' || (!typing(e) && e.key.toLowerCase() === 'o')) { closeOverview(); e.preventDefault(); } else if (e.key === 'Tab') trapTabIn(ov, e); return; } const th = $('.wd-thirst', r); if (th && th.hidden === false) { if (e.key === 'Escape') { closeThirst(); e.preventDefault(); } else if (e.key === 'Tab') trapTabIn(th, e); return; } if (e.key === 'Escape' && W?.cine) { setCine(false); e.preventDefault(); return; } if (blocked() || e.metaKey || e.ctrlKey || e.altKey) return; if (typing(e)) { if (e.key === 'Escape' && r.contains(e.target)) { e.target.blur(); e.preventDefault(); } return; } const k = e.key.toLowerCase();
     if (k === 'e' && (W.sit || nearBench())) { sitToggle(); W.keys.delete('e'); e.preventDefault(); return; }
     if (MOVE.includes(k) || k === ' ' || k === 'r' || k === 'c' || k === 'z') { W.keys.add(k); if (k.startsWith('arrow') || k === ' ') e.preventDefault(); }
-    if (k === 'escape') { if ($('.wd-pv', r)) { closePhotoPreview(); e.preventDefault(); return; } if ($('.wd-sheet', r) && !$('.wd-sheet', r).hidden) { closeSheet(); e.preventDefault(); return; } if ($('.wd-over', r) && !$('.wd-over', r).hidden) { closeOverview(); e.preventDefault(); return; } if ($('.wd-thirst', r) && !$('.wd-thirst', r).hidden) { closeThirst(); e.preventDefault(); return; } const m = $('.wd-find-menu', r); if (m && !m.hidden) { findMenu(false); $('.wd-find', r)?.focus(); e.preventDefault(); return; } if (!$('.wd-card', r).hidden) { closeCard(); e.preventDefault(); return; } if (W.sit) { sitToggle(); e.preventDefault(); } return; }
+    if (k === 'escape') { if ($('.wd-pv', r)) { closePhotoPreview(); e.preventDefault(); return; } if ($('.wd-sheet', r) && !$('.wd-sheet', r).hidden) { closeSheet(); e.preventDefault(); return; } if ($('.wd-over', r) && !$('.wd-over', r).hidden) { closeOverview(); e.preventDefault(); return; } if ($('.wd-thirst', r) && !$('.wd-thirst', r).hidden) { closeThirst(); e.preventDefault(); return; } const m = $('.wd-find-menu', r); if (m && !m.hidden) { findMenu(false); $('.wd-find', r)?.focus(); e.preventDefault(); return; } if ($('.wd-mem', r) && !$('.wd-mem', r).hidden) { closeMemorialCard(); e.preventDefault(); return; } if (!$('.wd-card', r).hidden) { closeCard(); e.preventDefault(); return; } if (W.sit) { sitToggle(); e.preventDefault(); } return; }
     if (k === 'f' || k === '/') { const inp = $('.wd-start:not([hidden]) input', r) || $('.wd-go input', r); inp?.focus(); inp?.select(); e.preventDefault(); return; }
     if (k === '?' || k === 'h') { const sh = $('.wd-sheet', r); if (sh && !sh.hidden) closeSheet(); else openSheet(); e.preventDefault(); return; }
     if (k === 'p') { photo(); e.preventDefault(); return; }
@@ -2816,6 +2832,7 @@ function describe(p) {
   return { title: `Pocket #${p.i}`, sub: `${p.kind ? p.kind + ' · ' : ''}plant · ${word}`, extra: `${st.left != null ? timeLeft(st.left) + ' on its 72h clock · ' : ''}${p.sk ?? 0}-day streak`, s };
 }
 function openCard(id) {
+  closeMemorialCard();
   const p = W.app.byId().get(id); if (!p) return; const d = describe(p), c = $('.wd-card', W.root), q = W.L.pos.get(id);
   c.innerHTML = `<button class="wd-x" type="button" data-act="close" aria-label="Close">${ICON.close}</button><div class="wd-ch">${thumbHTML(p, 3)}<div><b class="t"></b><small class="s"></small></div></div><p class="e"></p><p class="mv"></p><p class="ow"></p>
     <div class="wd-row"><button class="wd-btn" type="button" data-act="drawer" data-id="${p.i}">Details</button><a class="wd-btn alt" href="#/wrapped/${p.i}">Wrapped</a>${id !== W.pid ? `<a class="wd-btn alt" href="#/world/${p.i}">Roam as #${p.i}</a>` : ''}${W.pk?.get(id) && distTo(id) > 6 ? `<button class="wd-btn alt" type="button" data-act="go" data-id="${p.i}">Go there</button>` : ''}</div>`;
@@ -2875,7 +2892,7 @@ function tickTravel(dt) {
 }
 const V = new THREE.Vector3();
 function pick(cx, cy) {
-  if (!W.pk) return; const b = $('.wd-cv', W.root).getBoundingClientRect(), x = cx - b.left, y = cy - b.top; let best = null, bd = 44;
+  if (!W.pk) return; const b = $('.wd-cv', W.root).getBoundingClientRect(), x = cx - b.left, y = cy - b.top; if (pickMemorial(x, y)) return; let best = null, bd = 44;
   for (const e of W.pk.values()) {
     if (e.id === W.pid) continue; const dc = Math.hypot(e.x - W.camera.position.x, e.z - W.camera.position.z); if (dc > 90) continue;
     V.set(e.x, e.hover + e.h * 0.55, e.z).project(W.camera); if (V.z > 1 || V.z < -1) continue;
@@ -3004,7 +3021,7 @@ function updatePlot() {
 
 // ---------------- mini-map ----------------
 function mapK() {
-  const B = W.L.bounds, full = Math.max(B.maxX - B.minX, B.maxZ - B.minZ);
+  const B = W.L.bounds, pad = memorialWanted() ? 6 : 0, full = Math.max(B.maxX - B.minX, B.maxZ - B.minZ) + pad;
   const zoom = clamp(W.mapZoom || 1, 1, 5);
   const span = full / zoom;
   const cx = zoom > 1.02 ? (W.mapPanX ?? W.pos.x) : (B.minX + B.maxX) / 2;
@@ -3014,7 +3031,8 @@ function mapK() {
 function toMap(x, z) { const { s, cx, cz } = mapK(); return [80 + (x - cx) * s, 80 + (z - cz) * s]; }
 function fromMap(mx, my) {
   const { B, s, cx, cz } = mapK();
-  return [clamp(cx + (mx - 80) / s, B.minX + 1, B.maxX - 1), clamp(cz + (my - 80) / s, B.minZ + 1, B.maxZ - 1)];
+  const pad = memorialPad();
+  return [clamp(cx + (mx - 80) / s, B.minX + 1 - (pad - 4), B.maxX - 1 + (pad - 4)), clamp(cz + (my - 80) / s, B.minZ + 1 - (pad - 4), B.maxZ - 1 + (pad - 4))];
 }
 function paintMapBase(g) {
   if (!g || !W?.L) return;
@@ -3049,6 +3067,11 @@ function drawMap() {
   const me = W.pid && W.app.byId().get(W.pid), home = me?.o && W.L.plots.find((p) => p.owner === me.o.toLowerCase());
   if (home) { const [x, z] = toMap(home.x - home.w / 2, home.z - home.d / 2), [x2, z2] = toMap(home.x + home.w / 2, home.z + home.d / 2); g.strokeStyle = '#e8b63a'; g.lineWidth = 2; g.strokeRect(x, z, Math.max(2, x2 - x), Math.max(2, z2 - z)); }
   try { W.mpMod?.drawMap?.(g, toMap); } catch {}
+  if (W.memorial) {
+    const [mx, mz] = toMap(W.memorial.x, W.memorial.z);
+    g.fillStyle = '#c4a46a'; g.strokeStyle = '#5a3a16'; g.lineWidth = 1.2;
+    g.beginPath(); g.arc(mx, mz, 3.2, 0, 7); g.fill(); g.stroke();
+  }
   if (W.mode === 'form') return;
   const [x, z] = toMap(W.pos.x, W.pos.y), a = -W.yaw - Math.PI / 2;
   g.fillStyle = 'rgba(255,255,255,.28)'; g.beginPath(); g.moveTo(x, z); g.arc(x, z, 20, a - 0.55, a + 0.55); g.closePath(); g.fill();
@@ -3238,6 +3261,12 @@ function camBlocked(tx, ty, tz, T) {
   return hit;
 }
 function placeCam(k) {
+  if (W.camHold) {
+    const h = W.camHold;
+    W.camera.position.set(h.px, h.py, h.pz);
+    W.camera.lookAt(h.lx, h.ly, h.lz);
+    return;
+  }
   const packed = (() => { const G = W.grid; if (!G) return 0; const gx = Math.round(W.pos.x) - G.x0, gz = Math.round(W.pos.y) - G.z0, v = gx >= 0 && gz >= 0 && gx < G.w && gz < G.h ? G.a[gz * G.w + gx] : 0; return v > 0 ? (W.L.plots[v - 1].n >= 8 ? 1 : 0.35) : 0; })();
   const dug = burrowing(), pitch = clamp(W.pitch + packed * 0.08, dug ? 0.16 : 0.16, dug ? 0.92 : 1.3);
   const distUse = (W.distCur == null ? W.dist : W.distCur);
@@ -3270,9 +3299,216 @@ function placeCam(k) {
   if (W.shake > 0 && W.motion) { c.y += (Math.random() - 0.5) * W.shake; W.shake = Math.max(0, W.shake - 0.025); }
   W.camera.lookAt(T.x, T.y, T.z);
 }
+
+function memorialWanted() {
+  if (!MEMORIAL_ENABLED) return false;
+  try {
+    const q = new URLSearchParams(location.search);
+    if (q.get('memorial') === '0' || q.get('memorial') === 'off') return false;
+  } catch {}
+  return true;
+}
+function memorialPad() { return memorialWanted() ? 8 : 4; }
+function memorialSpot() {
+  const B = W?.L?.bounds; if (!B) return { x: 0, z: 0 };
+  return { x: B.maxX + 2.5, z: (B.minZ + B.maxZ) * 0.5 };
+}
+function dropMemCol(col) {
+  if (!col || !W) return;
+  const a = W.hashT?.get(hkey(col.x, col.z));
+  if (a) { const i = a.indexOf(col); if (i >= 0) a.splice(i, 1); }
+  const j = W.colliders ? W.colliders.indexOf(col) : -1;
+  if (j >= 0) W.colliders.splice(j, 1);
+}
+function disposeMemorial() {
+  const m = W?.memorial; if (!m) return;
+  dropMemCol(m.col);
+  try { W.scene?.remove(m.root); } catch {}
+  const seen = new Set();
+  m.root?.traverse?.((o) => {
+    if (o.geometry && !seen.has(o.geometry)) { seen.add(o.geometry); o.geometry.dispose?.(); }
+    const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+    for (const mat of mats) {
+      if (mat.map && mat.map !== W.memorialTex) mat.map.dispose?.();
+      mat.dispose?.();
+    }
+  });
+  W.memorial = null;
+}
+function makePlaqueTex() {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 168;
+  const g = c.getContext('2d');
+  g.fillStyle = '#3a2e20'; g.fillRect(0, 0, 512, 168);
+  g.strokeStyle = '#c4a46a'; g.lineWidth = 6; g.strokeRect(8, 8, 496, 152);
+  g.fillStyle = '#f4e6c8'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = '600 34px Georgia, "Times New Roman", serif';
+  g.fillText('Warren Buffett  ·  1930–2026', 256, 68);
+  g.font = '500 15px ui-sans-serif, system-ui, sans-serif'; g.fillStyle = '#d8c8a8';
+  g.fillText('U.S. International Trade Administration, 2015  ·  public domain', 256, 118);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; return t;
+}
+function makeSpiritTex() {
+  const c = document.createElement('canvas'); c.width = 96; c.height = 128;
+  const g = c.getContext('2d');
+  const body = g.createRadialGradient(48, 70, 4, 48, 72, 40);
+  body.addColorStop(0, 'rgba(255,250,240,0.95)');
+  body.addColorStop(0.4, 'rgba(236,214,168,0.55)');
+  body.addColorStop(1, 'rgba(200,170,100,0)');
+  g.fillStyle = body; g.beginPath(); g.ellipse(48, 78, 22, 34, 0, 0, Math.PI * 2); g.fill();
+  const head = g.createRadialGradient(48, 38, 2, 48, 40, 20);
+  head.addColorStop(0, 'rgba(255,252,245,0.95)');
+  head.addColorStop(0.5, 'rgba(236,214,168,0.5)');
+  head.addColorStop(1, 'rgba(200,170,100,0)');
+  g.fillStyle = head; g.beginPath(); g.ellipse(48, 40, 16, 20, 0, 0, Math.PI * 2); g.fill();
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+function makeGlowTex() {
+  const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(64, 64, 4, 64, 64, 62);
+  grd.addColorStop(0, 'rgba(255,220,150,0.55)');
+  grd.addColorStop(0.4, 'rgba(220,170,80,0.18)');
+  grd.addColorStop(1, 'rgba(180,120,40,0)');
+  g.fillStyle = grd; g.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(c);
+}
+function applyMemTex(mesh, tex) {
+  if (!mesh?.material) return;
+  mesh.material.map = tex; mesh.material.color.set(0xffffff); mesh.material.needsUpdate = true;
+  if (W.memorial) W.memorial.loaded = true;
+}
+function loadMemorialPortrait(mesh) {
+  if (!mesh) return;
+  if (W.memorialTex) { applyMemTex(mesh, W.memorialTex); return; }
+  if (W.memorialTexLoad) return;
+  W.memorialTexLoad = true;
+  new THREE.TextureLoader().load('/memorial/buffett.webp', (tex) => {
+    tex.colorSpace = THREE.SRGBColorSpace; tex.minFilter = THREE.LinearFilter; tex.magFilter = THREE.LinearFilter; tex.needsUpdate = true;
+    W.memorialTex = tex; applyMemTex(mesh, tex);
+  }, undefined, () => {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 340;
+    const g = c.getContext('2d');
+    g.fillStyle = '#1c1814'; g.fillRect(0, 0, 256, 340);
+    g.fillStyle = '#c9b896'; g.beginPath(); g.ellipse(128, 128, 58, 72, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#8a7a60'; g.beginPath(); g.moveTo(48, 340); g.quadraticCurveTo(128, 200, 208, 340); g.fill();
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+    W.memorialTex = tex; applyMemTex(mesh, tex);
+    if (W.memorial) W.memorial.fallback = true;
+  });
+}
+function ensureMemorial() {
+  if (!memorialWanted() || !W?.scene || !W.L) return;
+  disposeMemorial();
+  const { x, z } = memorialSpot();
+  const root = new THREE.Group(); root.position.set(x, 0, z); root.name = 'memorial';
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(3.2, 32), new THREE.MeshLambertMaterial({ color: 0xc9c4ae, emissive: 0x3a2a12, emissiveIntensity: 0 }));
+  ground.rotation.x = -Math.PI / 2; ground.position.y = 0.03; root.add(ground);
+  const path = new THREE.Mesh(new THREE.RingGeometry(3.05, 3.28, 40), new THREE.MeshLambertMaterial({ color: 0x9a8b6e, emissive: 0x2a2010, emissiveIntensity: 0 }));
+  path.rotation.x = -Math.PI / 2; path.position.y = 0.035; root.add(path);
+  const stone = new THREE.MeshLambertMaterial({ color: 0x7a6a52, emissive: 0x2a2010, emissiveIntensity: 0 });
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.62, 0.72), stone);
+  plinth.position.y = 0.31; root.add(plinth);
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.07, 0.82), new THREE.MeshLambertMaterial({ color: 0x8a7a60, emissive: 0x2a2010, emissiveIntensity: 0 }));
+  cap.position.y = 0.655; root.add(cap);
+  const frameG = new THREE.Group(); frameG.position.set(0, 1.48, 0); frameG.rotation.y = -Math.PI / 2;
+  const wood = new THREE.MeshLambertMaterial({ color: 0x2c2116 });
+  frameG.add(new THREE.Mesh(new THREE.BoxGeometry(0.94, 1.28, 0.09), wood));
+  const lip = new THREE.Mesh(new THREE.BoxGeometry(0.82, 1.14, 0.03), new THREE.MeshLambertMaterial({ color: 0xc4a46a }));
+  lip.position.z = 0.05; frameG.add(lip);
+  const portrait = new THREE.Mesh(new THREE.PlaneGeometry(0.76, 1.06), new THREE.MeshBasicMaterial({ color: 0x2a241c, toneMapped: false }));
+  portrait.position.z = 0.07; portrait.name = 'mem-portrait'; frameG.add(portrait); root.add(frameG);
+  const plaque = new THREE.Mesh(new THREE.PlaneGeometry(0.86, 0.28), new THREE.MeshBasicMaterial({ map: makePlaqueTex(), toneMapped: false }));
+  plaque.position.set(-0.49, 0.34, 0); plaque.rotation.y = -Math.PI / 2; root.add(plaque);
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: makeGlowTex(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0, color: 0xffe6b0 }));
+  glow.position.set(0, 1.15, 0); glow.scale.set(3.6, 3.6, 1); root.add(glow);
+  const floorGlow = new THREE.Mesh(new THREE.CircleGeometry(3.0, 32), new THREE.MeshBasicMaterial({ map: makeGlowTex(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0, color: 0xffe0a8, toneMapped: false, side: THREE.DoubleSide }));
+  floorGlow.rotation.x = -Math.PI / 2; floorGlow.position.y = 0.05; root.add(floorGlow);
+  const geo = new THREE.PlaneGeometry(0.58, 0.88), tex = makeSpiritTex();
+  const spirits = [];
+  for (let i = 0; i < 16; i++) {
+    const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, side: THREE.DoubleSide, opacity: 0.9, toneMapped: false, color: new THREE.Color().setHSL(0.10 + (i % 4) * 0.016, 0.28, 0.8 + (i % 3) * 0.04) });
+    const s = new THREE.Mesh(geo, mat);
+    s.userData = { a0: (i / 16) * Math.PI * 2, r: 4.2 + ((i * 17) % 7) * 0.08 - 0.24, y: 1.05 + (i % 5) * 0.18, bob: i * 1.3 };
+    s.renderOrder = 2; root.add(s); spirits.push(s);
+  }
+  W.scene.add(root);
+  const col = addCol(x, z, 1.15, { h: 2.15, memorial: true });
+  W.memorial = { x, z, root, glow, floorGlow, ground, path, spirits, portrait, col, loaded: false, fallback: false, ang: 0, hitR: 1.15 };
+  loadMemorialPortrait(portrait);
+  syncMemLegend();
+}
+function tickMemorial(dt) {
+  const m = W?.memorial; if (!m) return;
+  const still = !W.motion || reduce();
+  if (!still) m.ang = (m.ang + dt * 0.22) % (Math.PI * 2);
+  const cam = W.camera, t = performance.now() * 0.0011;
+  for (const s of m.spirits) {
+    const u = s.userData, a = u.a0 + m.ang;
+    const y = u.y + (still ? 0 : Math.sin(t + u.bob) * 0.12);
+    s.position.set(Math.cos(a) * u.r, y, Math.sin(a) * u.r);
+    s.rotation.y = Math.atan2(cam.position.x - (m.x + s.position.x), cam.position.z - (m.z + s.position.z));
+  }
+  const day = typeof W.skyDay === 'number' ? W.skyDay : (W.night ? 0 : 1);
+  const dusk = W.skyDusk || 0;
+  const k = Math.max(0, Math.min(1, (1 - day) * 0.85 + dusk * 0.25));
+  if (m.glow?.material) m.glow.material.opacity = 0.06 + k * 0.5;
+  if (m.floorGlow?.material) m.floorGlow.material.opacity = 0.04 + k * 0.32;
+  const em = 0.04 + k * 0.28;
+  if (m.ground?.material) m.ground.material.emissiveIntensity = em;
+  if (m.path?.material) m.path.material.emissiveIntensity = em * 0.7;
+  memNearUI();
+}
+function syncMemLegend() {
+  const el = $('.wd-mem-leg', W?.root);
+  if (el) el.hidden = !(memorialWanted() && W.memorial);
+}
+function memNearUI() {
+  const b = $('.wd-mem-btn', W?.root);
+  if (!b) return;
+  if (!W || W.mode === 'form' || W.intro || burrowing() || W.sit || sheetIsOpen() || W.overOn || !!$('.wd-pv', W.root)) { b.hidden = true; return; }
+  const m = W.memorial, open = $('.wd-mem', W.root) && !$('.wd-mem', W.root).hidden;
+  const d = m ? Math.hypot(W.pos.x - m.x, W.pos.y - m.z) : 99;
+  b.hidden = !m || d > 3.6 || open;
+}
+function goMemorial() {
+  if (!W) return;
+  if (!W.memorial && memorialWanted()) ensureMemorial();
+  const m = W.memorial; if (!m) return;
+  closeCard(); closeMemorialCard(); findMenu(false); closeSheet(); closePops();
+  if (W.intro) finishIntro(true);
+  setCine(false);
+  W.travel = null; W.sit = null; W.idle = 0; W.vel.set(0, 0);
+  W.camHold = null;
+  const px = m.x - 5.8, pz = m.z - 1.55;
+  W.pos.set(px, pz);
+  W.yaw = Math.atan2(px - m.x, pz - m.z); W.pitch = 0.5; W.dist = 8.1;
+  if (W.player?.style?.mode === 'float') { W.depth = 0; W.hover = 1.35; W.flyBias = 0; }
+  else { W.depth = 0; if (!isSeed()) W.hover = 0; }
+  try { collide(); snapCam(); applyUnderLook(); updatePlot(); } catch {}
+}
+function openMemorialCard() {
+  if (!W) return;
+  closeCard(); findMenu(false); closeSheet(); closePops();
+  const el = $('.wd-mem', W.root); if (!el) return;
+  el.hidden = false; memNearUI();
+}
+function closeMemorialCard() {
+  const el = $('.wd-mem', W?.root); if (el) el.hidden = true;
+  if (W) memNearUI();
+}
+function pickMemorial(cx, cy) {
+  const m = W?.memorial; if (!m || W.mode === 'form' || burrowing()) return false;
+  V.set(m.x, 1.22, m.z).project(W.camera);
+  if (V.z >= 1 || V.z <= -1) return false;
+  const d = Math.hypot((V.x + 1) / 2 * W.size.w - cx, (1 - V.y) / 2 * W.size.h - cy);
+  if (d < 56 && Math.hypot(W.pos.x - m.x, W.pos.y - m.z) < 14) { openMemorialCard(); return true; }
+  return false;
+}
+
 function collide() {
   const pl = W.player; if (!pl) return; const st = pl.style, B = W.L.bounds, P = W.pos, pr = 0.35, L = W.L;
-  P.x = clamp(P.x, B.minX - 4, B.maxX + 4); P.y = clamp(P.y, B.minZ - 4, B.maxZ + 4);
+  const pad = memorialPad();
+  P.x = clamp(P.x, B.minX - pad, B.maxX + pad); P.y = clamp(P.y, B.minZ - pad, B.maxZ + pad);
   const dx = P.x - L.pond.x, dz = P.y - L.pond.z, dp = Math.hypot(dx, dz);
   pl.a.inWater = dp < POND_R - 0.3;
   if (st.mode === 'float') return; // spirits drift over everything
@@ -3373,6 +3609,18 @@ function installDebugHooks() {
       window.__worldHold = (keys) => { if (!W) return []; W.keys.clear(); for (const k of (keys || [])) W.keys.add(String(k).toLowerCase()); return [...W.keys]; };
       window.__worldPos = () => ({ x: +W.pos.x, z: +W.pos.y, vel: +Math.hypot(W.vel.x, W.vel.y), sit: !!W.sit, travel: !!W.travel, intro: !!W.intro, cine: !!W.cine, keys: [...W.keys], hover: +(W.hover || 0) });
       window.__worldSkyZone = () => ({ hour: skyHour() });
+      window.__worldMemorial = () => {
+        const m = W?.memorial;
+        return { wanted: memorialWanted(), on: !!m, x: m ? +m.x.toFixed(2) : null, z: m ? +m.z.toFixed(2) : null, spirits: m?.spirits?.length || 0, loaded: !!m?.loaded, fallback: !!m?.fallback, visible: m?.root?.visible !== false, ang: m ? +m.ang.toFixed(3) : 0, glow: m?.glow ? +(m.glow.material.opacity || 0).toFixed(3) : 0 };
+      };
+      window.__worldGoMemorial = () => { goMemorial(); return window.__worldMemorial?.(); };
+      window.__worldCamHold = (on, px, py, pz, lx, ly, lz) => {
+        if (!W) return null;
+        if (!on) { W.camHold = null; try { snapCam(); } catch {} return { hold: false }; }
+        W.camHold = { px: +px, py: +py, pz: +pz, lx: +lx, ly: +ly, lz: +lz };
+        W.camera.position.set(+px, +py, +pz); W.camera.lookAt(+lx, +ly, +lz);
+        return { hold: true };
+      };
       window.__worldYouVisible = () => {
         const pl = W.player; if (!pl?.mesh || !W.camera) return { ok: false, reason: 'no-player' };
         const y0 = (pl.body?.position.y || 0);
@@ -3970,6 +4218,7 @@ function tickWorld(now) {
     placeCam(pk);
     }
     fadeLocalNearCam();
+    if (memorialWanted()) tickMemorial(dt);
     if (!dug && W.mode !== 'form' && W.motion && (moved || 0) > 1.1 && pondDist() > POND_R) {
       W._dustAcc = (W._dustAcc || 0) + Math.min(4, moved) * dt;
       if (W._dustAcc > (W.lowFx ? 0.32 : 0.16)) {

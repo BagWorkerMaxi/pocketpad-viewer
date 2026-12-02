@@ -415,3 +415,15 @@ html.wd-lock,html.wd-lock body{overflow:hidden;overscroll-behavior:none}
 
 /* Almanac header: keep World 3D + Wrapped as one right-side group */
 .top .top-links .wr-link-top{margin-left:0;margin-right:0}
+
+/* Community memorial (gated by MEMORIAL_ENABLED in world.js) */
+.wd-legend i.mem{background:#c4a46a;box-shadow:0 0 0 1px #6a4a1a}
+.wd-mem{position:absolute;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);width:min(400px,calc(100vw - 24px));padding:16px 18px 14px;border-radius:20px;background:rgba(255,252,246,.97);box-shadow:0 18px 40px -16px rgba(0,0,0,.5);z-index:6;color:#2a2418}
+.wd-mem h2{margin:0 28px 0 0;font:700 18px/1.25 var(--serif);color:#2a2418}
+.wd-mem p{margin:8px 0 0;font:500 13px/1.45 var(--sans);color:#3d3628}
+.wd-mem p.cred{margin-top:10px;font:500 11px/1.4 var(--sans);color:#5a5346}
+.wd-mem-btn{position:absolute;left:50%;bottom:calc(58px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:4}
+.wd-mem-btn[hidden],.wd-mem[hidden]{display:none}
+@media (max-height:480px) and (orientation:landscape){
+  .wd-mem{left:auto;right:110px;transform:none;bottom:calc(8px + env(safe-area-inset-bottom))}
+}
