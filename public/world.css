@@ -418,6 +418,7 @@ html.wd-lock,html.wd-lock body{overflow:hidden;overscroll-behavior:none}
 
 /* Community memorial (gated by MEMORIAL_ENABLED in world.js) */
 .wd-legend i.mem{background:#c4a46a;box-shadow:0 0 0 1px #6a4a1a}
+.wd-legend .wd-mem-leg[hidden]{display:none}
 .wd-mem{position:absolute;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);width:min(400px,calc(100vw - 24px));padding:16px 18px 14px;border-radius:20px;background:rgba(255,252,246,.97);box-shadow:0 18px 40px -16px rgba(0,0,0,.5);z-index:6;color:#2a2418}
 .wd-mem h2{margin:0 28px 0 0;font:700 18px/1.25 var(--serif);color:#2a2418}
 .wd-mem p{margin:8px 0 0;font:500 13px/1.45 var(--sans);color:#3d3628}
