@@ -36,8 +36,7 @@ const CFG = {
 };
 
 const MP_ENABLED = false;
-// Preview flag for the quiet community memorial. Set false to hide; ?memorial=0 also hides it.
-// Leave this false on production until the owner approves shipping it.
+// Quiet community memorial (approved for production). Set false to hide it everywhere; ?memorial=0 also hides it.
 const MEMORIAL_ENABLED = true;
 
 const FOG_GLSL = `float worldFog(float dist, float near, float far){
@@ -4113,7 +4112,7 @@ function goMemorial() {
     W.sit = null; W.idle = 0; W.flyIn = 0; W.travel = null; W.vel.set(0, 0);
     W.pos.set(px, pz); W.yaw = yaw; W.pitch = pitch; W.dist = clampZoom(dist);
     W.memView = false;
-    W.memDoorCool = (W.t || 0) + 1.6;
+    W.memDoorCool = (W.t || 0) + 0.35; // Find parks you outside the door volume, so the door can arm quickly
     if (W.player?.style?.mode === 'float') { W.depth = 0; W.hover = Math.min(Math.max(W.hover || 0, 1.2), 3.2); W.flyBias = 0; }
     else { W.depth = 0; if (!isSeed()) W.hover = 0; }
     try { collide(); snapCam(); applyUnderLook(); updatePlot(); memNearUI(); ensurePlayerVisible(true); } catch {}

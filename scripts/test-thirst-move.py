@@ -13,7 +13,8 @@ from playwright.async_api import async_playwright
 
 ARGS = ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist']
 DEFAULT_BASE = 'http://127.0.0.1:8833'
-THIRSTY_ID = 1951  # all 9 plants on this plot are thirsty in current garden data
+THIRSTY_ID = None  # picked from live /api/state at run time (a plot whose plants are thirsty today)
+DENSE_ID = None
 
 
 async def boot(page, base, pid, hour=14):
@@ -32,8 +33,26 @@ async def boot(page, base, pid, hour=14):
     return errs
 
 
+async def pick_thirsty(page):
+    """Return (any_thirsty_plot_pocket, densest_thirsty_plot_pocket) from live state, by owner plot."""
+    return await page.evaluate("""async () => {
+      const DAY = 864e5, CLOCK = 3 * DAY, now = Date.now(), by = {};
+      for (let i = 0; i < 5; i++) {
+        const j = await (await fetch('/api/state?part=' + i)).json();
+        for (const p of j.pockets) {
+          if (p.d || !p.w || !p.o) continue;
+          const left = Date.parse(p.w) + CLOCK - now;
+          if (left < DAY * 0.9) (by[p.o.toLowerCase()] ||= []).push(p.i);
+        }
+      }
+      const rows = Object.entries(by).sort((a, b) => b[1].length - a[1].length);
+      const mid = rows.find((r) => r[1].length >= 5 && r[1].length <= 14) || rows[rows.length >> 1] || rows[0];
+      return { any: mid ? mid[1][0] : null, anyN: mid ? mid[1].length : 0, dense: rows[0] ? rows[0][1][0] : null, denseN: rows[0] ? rows[0][1].length : 0 };
+    }""")
+
+
 async def go_plot(page, pocket_id):
-    return await page.evaluate(f"""() => {{
+    r = await page.evaluate(f"""() => {{
       window.__worldTeleport && window.__worldTeleport({pocket_id}, true);
       const at = window.__worldAt && window.__worldAt({pocket_id});
       const plots = (window.__worldPlots && window.__worldPlots()) || [];
@@ -49,6 +68,12 @@ async def go_plot(page, pocket_id):
       document.activeElement && document.activeElement.blur && document.activeElement.blur();
       return {{ at, center: c && {{ x: c.x, z: c.z, n: c.n }} }};
     }}""")
+    # headless frames are slow: wait until the plot chip really shows 'N thirsty' so we know we stand on the plot
+    try:
+        await page.wait_for_function("() => !!document.querySelector('.wd-plot-thirst')", timeout=25000)
+    except Exception:
+        pass
+    return r
 
 
 async def audit(page):
@@ -137,8 +162,18 @@ async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path='/usr/bin/google-chrome', args=ARGS)
         ctx = await browser.new_context(viewport={'width': 1024, 'height': 600})
+        global THIRSTY_ID, DENSE_ID
+        probe = await ctx.new_page()
+        await boot(probe, base, 1735, 14)
+        pk = await pick_thirsty(probe)
+        await probe.close()
+        THIRSTY_ID, DENSE_ID = pk['any'], pk['dense']
+        print('thirsty plot pocket', THIRSTY_ID, 'thirsty on it', pk['anyN'], '| densest', DENSE_ID, pk['denseN'])
+        if not THIRSTY_ID:
+            print('FAIL no thirsty plant found in live state'); return 1
 
-        async def case(pid, name, hour=14, look=None, shot=None, thirsty=True, pocket=THIRSTY_ID):
+        async def case(pid, name, hour=14, look=None, shot=None, thirsty=True, pocket=None):
+            pocket = pocket or THIRSTY_ID
             page = await ctx.new_page()
             errs = await boot(page, base, pid, hour)
             if thirsty:
@@ -165,8 +200,9 @@ async def main():
                 if b.get('chipText') and not b.get('firstIsPop'):
                     rec['ok'] = False
                     print(f"  FAIL {name}: first .wd-thirst is the chip, not the dialog")
-                if thirsty and not b.get('chipText') and name.endswith('thirsty'):
-                    print(f"  WARN {name}: no thirsty chip visible — may not be on the plot")
+                if not b.get('chipText'):
+                    rec['ok'] = False
+                    print(f"  FAIL {name}: no thirsty chip visible, so the test did not stand on a thirsty plot")
             results['cases'].append(rec)
             if not rec['ok']:
                 failed.append(name)
@@ -186,7 +222,7 @@ async def main():
         await case(2208, '2208-pond', 14, thirsty=False, shot='721-after-2208-pond.png')
         await case(1, 'seed1-thirsty', 14, shot='722-after-seed1-thirsty.png')
         await case(1, 'seed1-pond', 14, thirsty=False, shot='723-after-seed1-pond.png')
-        await case(1735, '1735-dense453', 14, pocket=453, shot='724-after-1735-dense453.png')
+        await case(1735, '1735-dense453', 14, pocket=DENSE_ID, shot='724-after-1735-dense453.png')
 
         # dialog still blocks movement while open, then movement resumes
         page = await ctx.new_page()

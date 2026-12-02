@@ -9,7 +9,7 @@ SHOT = Path('/workspace/wrapped-samples/world')
 CHROME_ARGS = ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist']
 GLITCH = [1889, 1949, 159, 673, 872]
 MUST = [278, 388, 540, 559, 627, 771, 804, 825, 902, 996, 1196, 1225, 1327, 1348, 1349, 1351, 1352, 1436, 1480, 1539, 1858, 1875, 1928, 2186, 2208]
-ALLOW_R = {380.0, 0.07, 0.5}  # sky, lily buds, seed mounds
+ALLOW_R = {380.0, 0.07, 0.5, 21.5}  # sky, lily buds, seed mounds, memorial room dome (textured hemisphere at z=300)
 
 report = {'errors': [], 'scans': [], 'ok': True}
 SCAN_ONLY = '--scan-only' in sys.argv
