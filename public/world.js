@@ -21,7 +21,7 @@
 // UI: skeleton() builds the HUD. Prefs stay in localStorage under world:* keys. Share links
 //   are /w/world/<id>?at=&look= and get a World-specific Open Graph card from api/og-world.js.
 import * as THREE from './vendor/three.module.min.js';
-import { SUPPLY, CELL, POND_R, hash32, rng, stateOf, timeLeft, styleFor, animate, paceOf, layout, patchLayout, attrOf } from './world-data.js?v=20261202r';
+import { SUPPLY, CELL, POND_R, hash32, rng, stateOf, timeLeft, styleFor, animate, paceOf, layout, patchLayout, attrOf } from './world-data.js?v=20261202s';
 
 // Tunable constants — documented in WORLD.md. Keep these cheap so mid-range phones stay smooth.
 const CFG = {
@@ -2896,7 +2896,7 @@ function tickTravel(dt) {
   const y = W.player?.style?.mode === 'float' ? 1.55 + W.hover * 0.88 : burrowing() ? g - Math.min(Math.max(W.depth * 0.28, 0.35), 0.65) : 1.15 + g;
   W.camT.set(W.pos.x, y, W.pos.y);
   placeCam(1);
-  if (u >= 1) { const done = T.to.finish; W.travel = null; done?.(); }
+  if (u >= 1) { const done = T.to.finish; W.travel = null; done?.(); try { ensurePlayerVisible(true); } catch {} }
   return true;
 }
 const V = new THREE.Vector3();
@@ -3281,6 +3281,12 @@ function camBlocked(tx, ty, tz, T) {
       const rad = (c.r || 0.5) + 0.5, top = (c.h || 2) + 0.25;
       if (Math.hypot(x - c.x, z - c.z) < rad && y < top) hit = Math.min(hit, Math.max(0.2, t - 0.12));
     });
+    if (!W.memInside) {
+      for (const col of W.memorial?.doorCols || []) {
+        const rad = (col.r || 0.38) + 0.55, top = (col.h || 3.5) + 0.3;
+        if (Math.hypot(x - col.x, z - col.z) < rad && y < top) hit = Math.min(hit, Math.max(0.2, t - 0.12));
+      }
+    }
   }
   return hit;
 }
@@ -3810,6 +3816,7 @@ function restoreMemGardenLook(quiet) {
   }
 }
 function memFadeEl() { return W.root ? $('.wd-mem-fade', W.root) : null; }
+function memFadeElOn() { const el = memFadeEl(); return !!(el && !el.hidden && el.classList.contains('on')); }
 function playMemFade(then) {
   const el = memFadeEl();
   const finish = () => {
@@ -3841,15 +3848,17 @@ function enterMemorial(opts = {}) {
   if (W.tour) finishTour(true);
   closeCard(); closeMemorialCard(); findMenu(false); closeSheet(); closePops();
   W.camHold = null; setCine?.(false);
+  W.travel = null; W.vel.set(0, 0);
   W.memBusy = true;
   W.memReturn = { x: W.pos.x, z: W.pos.y, yaw: W.yaw, pitch: W.pitch, dist: W.dist, hover: W.hover || 0 };
   const go = () => {
     try {
       W.travel = null; W.sit = null; W.vel.set(0, 0); W.idle = 0; W.memView = false; W.flyIn = 0;
       W.depth = 0; W.burrowArmed = false;
-      const ex = W.memorial.exit;
-      W.pos.set(ex.x, ex.z - 5.8);
+      const c = W.memorial.roomPos;
+      W.pos.set(c.x, c.z + 8.2);
       W.yaw = 0; W.pitch = 0.22; W.dist = clampZoom(W.size.w < W.size.h ? 10.5 : 9.2);
+      W.memDoorCool = (W.t || 0) + 1.6;
       if (W.player?.style?.mode === 'float') { W.hover = 1.35; W.flyBias = 0; }
       else W.hover = 0;
       W.memInside = true;
@@ -3857,6 +3866,7 @@ function enterMemorial(opts = {}) {
       try { snapCam(); } catch {}
       W.last = performance.now();
       memNearUI();
+      ensurePlayerVisible(true);
     } finally { W.memBusy = false; }
   };
   if (opts.instant || !W.motion) go();
@@ -3868,6 +3878,7 @@ function exitMemorial(opts = {}) {
   if (!W.memInside) return false;
   if (W.memBusy && !opts.force) return false;
   closeMemorialCard();
+  W.travel = null; W.vel.set(0, 0);
   W.memBusy = true;
   const go = () => {
     try {
@@ -3875,8 +3886,12 @@ function exitMemorial(opts = {}) {
       W.memInside = false;
       W.travel = null; W.vel.set(0, 0); W.sit = null;
       let x = r?.x, z = r?.z;
-      if (x == null || z == null) { x = d ? d.x : 0; z = d ? d.z + 2.5 : 0; }
-      if (d && Math.abs(x - d.x) < 1.25 && Math.abs(z - d.z) < 0.95) z = d.z + 2.5;
+      if (x == null || z == null) { x = d ? d.x : 0; z = d ? d.z + 2.6 : 0; }
+      if (d) {
+        // Always stand on the front (south) of the garden door so the camera
+        // is not left looking at the gate with the player behind it or in the room.
+        if (Math.abs(x - d.x) < 2.4 && z < d.z + 1.6) z = d.z + 2.6;
+      }
       W.pos.set(x, z);
       if (r) {
         W.yaw = r.yaw; W.pitch = r.pitch; W.dist = clampZoom(r.dist);
@@ -3887,11 +3902,12 @@ function exitMemorial(opts = {}) {
         if (W.player?.style?.mode !== 'float') W.hover = 0;
       }
       W.depth = 0;
-      W.memDoorCool = (W.t || 0) + 1.2;
+      W.memDoorCool = (W.t || 0) + 1.6;
       restoreMemGardenLook();
       try { snapCam(); } catch {}
       W.last = performance.now();
       memNearUI();
+      ensurePlayerVisible(true);
     } finally { W.memBusy = false; }
   };
   if (opts.instant || !W.motion) go();
@@ -3906,6 +3922,8 @@ function maybeEnterMemorialQuery() {
   if (W.intro) finishIntro(true);
   if (W.tour) finishTour(true);
   enterMemorial({ instant: true });
+  const d = W.memorial?.door;
+  if (d) W.memReturn = { x: d.x, z: d.z + 2.6, yaw: 0, pitch: 0.42, dist: W.size.w < W.size.h ? 9.5 : 8.2, hover: W.hover || 0 };
 }
 function collideMem() {
   const P = W.pos, m = W.memorial, c = m?.roomPos; if (!P || !c) return;
@@ -3931,7 +3949,8 @@ function memDoorVolume(px, pz, ox, oz, acrossW, throughW) {
   return Math.abs(px - ox) < acrossW && Math.abs(pz - oz) < throughW;
 }
 function tickMemDoors() {
-  if (!W.memorial || W.memBusy || W.intro || W.tour || W.mode === 'form' || W.camHold) return;
+  if (!W.memorial || W.memBusy || W.intro || W.tour || W.mode === 'form' || W.camHold || W.travel) return;
+  if (memFadeElOn()) return;
   if (W.memDoorCool && W.t < W.memDoorCool) return;
   if (W.memInside) {
     const e = W.memorial.exit;
@@ -3993,6 +4012,37 @@ function memNearUI() {
   if (read) read.hidden = !showRead;
   b.hidden = !show || open;
 }
+
+function memPathCrossesDoor(x0, z0, x1, z1) {
+  const d = W.memorial?.door; if (!d) return false;
+  if ((z0 - d.z) * (z1 - d.z) > 0) return false;
+  const t = (d.z - z0) / ((z1 - z0) || 1e-9);
+  if (t < 0 || t > 1) return false;
+  const x = x0 + (x1 - x0) * t;
+  return Math.abs(x - d.x) < 1.7;
+}
+function ensurePlayerVisible(forceSnap) {
+  const pl = W.player;
+  if (!pl?.root || !W.camera || W.mode === 'form') return false;
+  pl.root.visible = true;
+  if (pl.mesh) pl.mesh.visible = true;
+  if (pl.sh && !burrowing()) pl.sh.visible = true;
+  if (pl.youRing && !burrowing()) pl.youRing.visible = true;
+  try { remakePlayerIfNeeded(); } catch {}
+  if (W.camHold || W.intro || W.tour || W.memBusy || W.travel || W.overOn || W.photo) return true;
+  let onScreen = true;
+  try {
+    const y0 = (pl.body?.position.y || 0);
+    const mid = new THREE.Vector3(W.pos.x, y0 + (pl.h || 1) * 0.45, W.pos.y);
+    mid.project(W.camera);
+    onScreen = mid.z < 1 && mid.x > -1.12 && mid.x < 1.12 && mid.y > -1.12 && mid.y < 1.12;
+  } catch {}
+  if ((forceSnap || !onScreen) && !burrowing()) {
+    W.camHold = null;
+    try { snapCam(); } catch {}
+  }
+  return true;
+}
 function goMemorial() {
   if (!W) return;
   if (W.memInside && W.memorial?.roomPos) {
@@ -4008,25 +4058,39 @@ function goMemorial() {
   if (W.tour) finishTour(true);
   setCine(false);
   W.camHold = null;
+  W.memDoorCool = (W.t || 0) + 2.4;
   const px = d.x, pz = d.z + 2.55, yaw = 0;
   const pitch = 0.42, dist = W.size.w < W.size.h ? 9.5 : 8.2;
   const finish = () => {
     W.sit = null; W.idle = 0; W.flyIn = 0; W.travel = null; W.vel.set(0, 0);
     W.pos.set(px, pz); W.yaw = yaw; W.pitch = pitch; W.dist = clampZoom(dist);
     W.memView = false;
+    W.memDoorCool = (W.t || 0) + 1.6;
     if (W.player?.style?.mode === 'float') { W.depth = 0; W.hover = Math.min(Math.max(W.hover || 0, 1.2), 3.2); W.flyBias = 0; }
     else { W.depth = 0; if (!isSeed()) W.hover = 0; }
-    try { collide(); snapCam(); applyUnderLook(); updatePlot(); memNearUI(); } catch {}
+    try { collide(); snapCam(); applyUnderLook(); updatePlot(); memNearUI(); ensurePlayerVisible(true); } catch {}
   };
-  const span = Math.hypot(px - W.pos.x, pz - W.pos.y);
-  const instant = !W.motion || span < 4;
-  W.sit = null; W.idle = 0; W.vel.set(0, 0);
-  if (instant) { finish(); return; }
-  W.travel = {
-    t: 0, dur: clamp(0.55 + span * 0.01, 0.7, 1.3),
-    from: { x: W.pos.x, z: W.pos.y, yaw: W.yaw, pitch: W.pitch, dist: W.distCur ?? W.dist },
-    to: { x: px, z: pz, yaw, pitch, dist, finish },
+  const startTravel = (x, z, done) => {
+    const span = Math.hypot(x - W.pos.x, z - W.pos.y);
+    const instant = !W.motion || span < 4;
+    W.sit = null; W.idle = 0; W.vel.set(0, 0);
+    if (instant) { W.pos.set(x, z); done(); return; }
+    W.travel = {
+      t: 0, dur: clamp(0.55 + span * 0.01, 0.7, 1.3),
+      from: { x: W.pos.x, z: W.pos.y, yaw: W.yaw, pitch: W.pitch, dist: W.distCur ?? W.dist },
+      to: { x, z, yaw, pitch, dist, finish: done },
+    };
   };
+  // A straight line from north of the pond to the front of the door crosses the
+  // gateway and used to trigger the room mid-flight, leaving the camera at the
+  // gate while the player was already inside.
+  if (memPathCrossesDoor(W.pos.x, W.pos.y, px, pz)) {
+    const side = (W.pos.x >= d.x) ? 1 : -1;
+    const vx = d.x + side * 5.6, vz = d.z + 2.55;
+    startTravel(vx, vz, () => startTravel(px, pz, finish));
+    return;
+  }
+  startTravel(px, pz, finish);
 }
 function openMemorialCard() {
   const el = $('.wd-mem', W.root); if (!el) return;
@@ -4867,6 +4931,7 @@ function tickWorld(now) {
     }
     fadeLocalNearCam();
     if (memorialWanted()) tickMemorial(dt);
+    if (W.slowTick % 2 === 0) ensurePlayerVisible(false);
     if (!dug && W.mode !== 'form' && W.motion && (moved || 0) > 1.1 && pondDist() > POND_R) {
       W._dustAcc = (W._dustAcc || 0) + Math.min(4, moved) * dt;
       if (W._dustAcc > (W.lowFx ? 0.32 : 0.16)) {
