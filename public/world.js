@@ -21,7 +21,7 @@
 // UI: skeleton() builds the HUD. Prefs stay in localStorage under world:* keys. Share links
 //   are /w/world/<id>?at=&look= and get a World-specific Open Graph card from api/og-world.js.
 import * as THREE from './vendor/three.module.min.js';
-import { SUPPLY, CELL, POND_R, hash32, rng, stateOf, timeLeft, styleFor, animate, paceOf, layout, patchLayout, attrOf } from './world-data.js?v=20261202a';
+import { SUPPLY, CELL, POND_R, hash32, rng, stateOf, timeLeft, styleFor, animate, paceOf, layout, patchLayout, attrOf } from './world-data.js?v=20261202b';
 
 // Tunable constants — documented in WORLD.md. Keep these cheap so mid-range phones stay smooth.
 const CFG = {
@@ -287,6 +287,9 @@ function atlasHit(p) {
   for (const s of order) {
     const at = W.atl?.[s], sg = at?.sg || A?.segments?.[s];
     const cell = sg?.cells?.[p.i];
+    const texReady = !!(at && (texOk(at.d, null) || texOk(at.n, null) || at.fallback));
+    if (at && !texReady) continue; // still loading or failed — try a lower stage so plots are not left bare
+    if (at?.fallback) return { seg: s, at, sg: sg || { w: 64, h: 64 }, cell: cell && cell[2] > 0 ? cell : [0, 0, 32, 40] };
     if (!cell || !(cell[2] > 0) || !(cell[3] > 0)) continue;
     return { seg: s, at, sg, cell };
   }
@@ -328,9 +331,13 @@ function boot(on, msg, pct) {
 function slimLoad(on, msg, pct) {
   const el = $('.wd-load', W?.root); if (!el) return;
   el.hidden = !on;
-  if (msg) { const s = $('span', el); if (s) s.textContent = msg; }
+  let text = msg;
+  if (text && pct != null && !/%/.test(text)) text = `${text} ${Math.round(clamp(pct, 0, 1) * 100)}%`;
+  if (text) { const s = $('span', el); if (s) s.textContent = text; }
   const i = $('i', el);
   if (i && pct != null) i.style.width = `${Math.round(clamp(pct, 0, 1) * 72)}px`;
+  el.setAttribute('role', 'status');
+  el.setAttribute('aria-live', 'polite');
 }
 function qualityOf() {
   try { const v = localStorage.getItem('world:quality'); return v === 'low' || v === 'med' || v === 'high' || v === 'auto' ? v : 'auto'; } catch { return 'auto'; }
@@ -870,19 +877,23 @@ function mount(root, app, hooks) {
     try {
       const A = await waitAtlasMeta();
       if (!W || W.root !== root) return;
+      if (A) preloadAtlasFiles(A);
       boot(true, 'Hanging the portraits…', 0.42);
       if (A) await loadAtlasSeg('seed', false);
       if (!W || W.root !== root) return;
       buildPockets(); drawMapBase();
       if (W.pid != null) { makePlayer(W.app.byId().get(W.pid)); refreshYou(); }
       boot(false);
-      slimLoad(true, 'Loading plants…', 0.62);
+      slimLoad(true, 'Loading plants… 60%', 0.6);
       if (A) await Promise.all(['plant', 'reveal'].map((s) => loadAtlasSeg(s, false)));
       if (!W || W.root !== root) return;
-      slimLoad(true, 'Loading plants…', 0.9);
+      slimLoad(true, 'Loading plants… 90%', 0.9);
       buildPockets(); drawMapBase();
       remakePlayerIfNeeded();
       slimLoad(false);
+      if (W.atl?.plant?.fallback || W.atl?.reveal?.fallback) {
+        toast('Some portraits could not be loaded, so a simple stand-in is shown. You can still roam.');
+      }
       ensureNightAtlases();
       // world-sw.js is not shipped with this launch.
     } catch {
@@ -930,10 +941,37 @@ function texOk(t, sg) {
 }
 async function loadOneTex(file, v, sg) {
   const drop = (t) => { if (!t) return; try { t.dispose(); } catch {} };
-  const png = await loadTex(atlasFileUrl(file, v));
-  if (texOk(png, sg) || (png && texOk(png, null) && !sg)) return png;
-  if (!texOk(png, sg)) drop(png);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, 280 * attempt));
+    const png = await loadTex(atlasFileUrl(file, v));
+    if (texOk(png, sg) || (png && texOk(png, null) && !sg)) return png;
+    drop(png);
+  }
   return null;
+}
+function stageFallbackTex(s) {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, 64, 64);
+  g.fillStyle = '#6b4a2b';
+  g.beginPath(); g.moveTo(16, 52); g.lineTo(20, 38); g.lineTo(44, 38); g.lineTo(48, 52); g.closePath(); g.fill();
+  g.fillStyle = s === 'reveal' ? '#c9b6e8' : '#5a8f3a';
+  g.beginPath(); g.ellipse(32, 26, 13, 16, 0, 0, Math.PI * 2); g.fill();
+  const t = new THREE.CanvasTexture(c);
+  t.magFilter = THREE.NearestFilter; t.minFilter = THREE.LinearFilter; t.generateMipmaps = false;
+  t.needsUpdate = true; if (W) W.tex.push(t);
+  return t;
+}
+function preloadAtlasFiles(A) {
+  if (!A?.segments || typeof document === 'undefined') return;
+  for (const s of ['seed', 'plant', 'reveal']) {
+    const f = A.segments[s]?.day; if (!f) continue;
+    const href = atlasFileUrl(f, A.v);
+    if ([...document.querySelectorAll("link[rel=preload]")].some((n) => n.getAttribute("href") === href)) continue;
+    const l = document.createElement('link');
+    l.rel = 'preload'; l.as = 'image'; l.href = href;
+    document.head.appendChild(l);
+  }
 }
 async function waitAtlasMeta() {
   let A = W.app.atlas();
@@ -952,7 +990,8 @@ async function loadAtlasSeg(s, night) {
   } else {
     if (rec.d) return rec;
     const d = await loadOneTex(sg.day, A.v, sg);
-    if (d) { rec.d = d; if (!rec.n) rec.n = d; }
+    if (d) { rec.d = d; rec.fallback = false; if (!rec.n) rec.n = d; }
+    else { rec.d = stageFallbackTex(s); rec.n = rec.n || rec.d; rec.fallback = true; }
   }
   const mat = W.meshes?.[s]?.material;
   if (mat?.uniforms) {
@@ -1786,9 +1825,10 @@ void main(){
   vec4 c; bool nt = uNight > 0.5 && vNightOk > 0.5;
   if (vBlob > 0.5) discard; // no art: stay invisible — never a placeholder sphere
   c = nt ? texture2D(uNightTex, vUv) : texture2D(uDay, vUv); if (c.a < 0.5) discard;
-  // Taller spirits start fading farther out so a close camera never clips a huge sprite into the lens.
-  float near0 = uUnder > 0.5 ? 0.25 : (4.8 + vH * 0.7);
-  float near1 = uUnder > 0.5 ? 1.15 : (9.2 + vH * 1.15);
+  // Fade only when a sprite would clip the lens (a couple of metres from the camera).
+  // The old 4.8–9.2 start made mid-field plots look like empty dirt while the horizon stayed full.
+  float near0 = uUnder > 0.5 ? 0.25 : (1.35 + vH * 0.3);
+  float near1 = uUnder > 0.5 ? 1.15 : (2.7 + vH * 0.55);
   float fade = smoothstep(near0, near1, vFog);
   fade *= fade;
   if (fade < 0.08) discard;
@@ -1826,8 +1866,8 @@ void main(){
 varying float vFog; varying float vH; varying float vHide; varying float vLit;
 void main(){
   if (vHide > 0.5) discard;
-  float near0 = uUnder > 0.5 ? 0.25 : (4.8 + vH * 0.7);
-  float near1 = uUnder > 0.5 ? 1.15 : (9.2 + vH * 1.15);
+  float near0 = uUnder > 0.5 ? 0.25 : (1.35 + vH * 0.3);
+  float near1 = uUnder > 0.5 ? 1.15 : (2.7 + vH * 0.55);
   float fade = smoothstep(near0, near1, vFog);
   fade *= fade;
   if (fade < 0.08) discard;
@@ -1859,8 +1899,8 @@ void main(){
 varying vec2 vUv; varying float vFog; varying float vH; varying float vHide;
 void main(){
   if (vHide > 0.5) discard;
-  float near0 = uUnder > 0.5 ? 0.25 : (4.8 + vH * 0.7);
-  float near1 = uUnder > 0.5 ? 1.15 : (9.2 + vH * 1.15);
+  float near0 = uUnder > 0.5 ? 0.25 : (1.35 + vH * 0.3);
+  float near1 = uUnder > 0.5 ? 1.15 : (2.7 + vH * 0.55);
   float fade = smoothstep(near0, near1, vFog);
   fade *= fade;
   if (fade < 0.08) discard;
@@ -1901,10 +1941,16 @@ void main(){
       if (!cell || !use || !(use.w > 0) || !(use.h > 0)) return;
       if (tw && th && (tw !== use.w || th !== use.h)) return;
       const [x, y, cw, ch] = cell;
-      if (!(cw > 0) || !(ch > 0) || x < 0 || y < 0 || x + cw > use.w + 0.5 || y + ch > use.h + 0.5) return;
+      if (!at?.fallback && (!(cw > 0) || !(ch > 0) || x < 0 || y < 0 || x + cw > use.w + 0.5 || y + ch > use.h + 0.5)) return;
       const i = written;
-      R.set([(x + 0.02) / use.w, 1 - (y + ch - 0.02) / use.h, (cw - 0.04) / use.w, (ch - 0.04) / use.h], i * 4);
-      const sc = SCALE[p.seg] || SCALE[hit?.seg] || SCALE[s], w = cw * sc, h = ch * sc;
+      if (at?.fallback) {
+        R.set([0.04, 0.04, 0.92, 0.92], i * 4);
+      } else {
+        R.set([(x + 0.02) / use.w, 1 - (y + ch - 0.02) / use.h, (cw - 0.04) / use.w, (ch - 0.04) / use.h], i * 4);
+      }
+      const sc = SCALE[p.seg] || SCALE[hit?.seg] || SCALE[s];
+      const w = at?.fallback ? (s === 'seed' ? 0.9 : 1.15) : cw * sc;
+      const h = at?.fallback ? (s === 'seed' ? 1.0 : 1.35) : ch * sc;
       const live = p.seg, hover = live === 'seed' ? 0.1 : live === 'reveal' ? 0.9 + (styleFor(p, names).hover || 1) * 0.5 : 0.05, bob = live === 'reveal' ? 0.22 : 0;
       P.set([q.x, 0, q.z], i * 3); S.set([w, h], i * 2);
       A.set([ph, st.k === 'healthy' ? 0.05 : st.k === 'fading' ? 0.035 : st.k === 'wilting' ? 0.02 : live === 'reveal' ? 0.03 : 0, hover, bob], i * 4);
@@ -3411,8 +3457,8 @@ function installDebugHooks() {
           const q = W.L?.pos.get(id); if (!q) continue;
           v.set(q.x, 0.1, q.z).applyMatrix4(inv);
           const vFog = -v.z - pad;
-          const near0 = under ? 0.25 : (4.8 + h * 0.7);
-          const near1 = under ? 1.15 : (9.2 + h * 1.15);
+          const near0 = under ? 0.25 : (1.35 + h * 0.3);
+          const near1 = under ? 1.15 : (2.7 + h * 0.55);
           let fade = Math.min(1, Math.max(0, (vFog - near0) / Math.max(near1 - near0, 1e-4)));
           fade = fade * fade * (3 - 2 * fade); // smoothstep
           fade *= fade;
@@ -3423,8 +3469,8 @@ function installDebugHooks() {
             const sh = sp?.h || h;
             v.set(q.x, sp?.hover || 0.1, q.z).applyMatrix4(inv);
             const sFog = -v.z - spad;
-            const s0 = under ? 0.25 : (4.8 + sh * 0.7);
-            const s1 = under ? 1.15 : (9.2 + sh * 1.15);
+            const s0 = under ? 0.25 : (1.35 + sh * 0.3);
+            const s1 = under ? 1.15 : (2.7 + sh * 0.55);
             let sf = Math.min(1, Math.max(0, (sFog - s0) / Math.max(s1 - s0, 1e-4)));
             sf = sf * sf * (3 - 2 * sf); sf *= sf;
             if (sf < 0.08) stray.push({ id, typ: 'mound', fade, sprite: sf });
@@ -3610,8 +3656,8 @@ function installDebugHooks() {
         const viewZ = (x, y, z) => { v.set(x, y, z).applyMatrix4(inv); return -v.z; };
         const fadeAt = (depth, vH, pad) => {
           const vFog = depth - pad;
-          const near0 = under ? 0.25 : (4.8 + vH * 0.7);
-          const near1 = under ? 1.15 : (9.2 + vH * 1.15);
+          const near0 = under ? 0.25 : (1.35 + vH * 0.3);
+          const near1 = under ? 1.15 : (2.7 + vH * 0.55);
           let t = Math.max(0, Math.min(1, (vFog - near0) / Math.max(near1 - near0, 0.001)));
           t = t * t * (3 - 2 * t);
           return t * t;
@@ -3733,8 +3779,8 @@ function installDebugHooks() {
             const viewZ = (x, y, z) => { tv.set(x, y, z).applyMatrix4(inv); return -tv.z; };
             const fadeAt = (depth, p) => {
               const vFog = depth - p;
-              const near0 = under ? 0.25 : (4.8 + vH * 0.7);
-              const near1 = under ? 1.15 : (9.2 + vH * 1.15);
+              const near0 = under ? 0.25 : (1.35 + vH * 0.3);
+              const near1 = under ? 1.15 : (2.7 + vH * 0.55);
               let t = Math.max(0, Math.min(1, (vFog - near0) / Math.max(near1 - near0, 0.001)));
               t = t * t * (3 - 2 * t);
               return t * t;
