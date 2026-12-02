@@ -21,7 +21,7 @@
 // UI: skeleton() builds the HUD. Prefs stay in localStorage under world:* keys. Share links
 //   are /w/world/<id>?at=&look= and get a World-specific Open Graph card from api/og-world.js.
 import * as THREE from './vendor/three.module.min.js';
-import { SUPPLY, CELL, POND_R, hash32, rng, stateOf, timeLeft, styleFor, animate, paceOf, layout, patchLayout, attrOf } from './world-data.js?v=20261202b';
+import { SUPPLY, CELL, POND_R, hash32, rng, stateOf, timeLeft, styleFor, animate, paceOf, layout, patchLayout, attrOf } from './world-data.js?v=20261202c';
 
 // Tunable constants — documented in WORLD.md. Keep these cheap so mid-range phones stay smooth.
 const CFG = {
@@ -43,6 +43,8 @@ const FOG_GLSL = `float worldFog(float dist, float near, float far){
   return clamp(t, 0.0, 1.0);
 }`;
 const $ = (s, el = document) => el.querySelector(s);
+// Dialog only — the plot chip uses .wd-plot-thirst so a visible 'N thirsty' label cannot swallow WASD.
+const thirstPop = (root = W?.root) => (root && $('.wd-pop.wd-thirst', root)) || null;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const short = (a) => a ? a.slice(0, 6) + '…' + a.slice(-4) : '';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -636,7 +638,7 @@ function trapTabIn(el, e) {
 function trapSheetTab(e) { return trapTabIn(sheetEl(), e); }
 function syncChromeInert() {
   if (!W?.root) return;
-  const thirst = $('.wd-thirst', W.root);
+  const thirst = thirstPop();
   setChromeInert(sheetIsOpen() || !!$('.wd-pv', W.root) || !!W.overOn || (thirst && thirst.hidden === false));
 }
 function resetOverlays() {
@@ -2484,13 +2486,13 @@ function closePops() {
   closeThirst(); closeOverview();
 }
 function closeThirst() {
-  const el = $('.wd-thirst', W?.root); if (el) el.hidden = true;
+  const el = thirstPop(); if (el) el.hidden = true;
   syncChromeInert(); sitUI();
 }
 function showThirstList() {
   if (W.mode === 'form') { toast('Pick a Pocket first'); return; }
   if (W.intro) finishIntro(true); setCine(false); findMenu(false); closeSheet(); closeOverview();
-  const el = $('.wd-thirst', W.root), list = $('.wd-pop-list', el); if (!el || !list) return;
+  const el = thirstPop(), list = el && $('.wd-pop-list', el); if (!el || !list) return;
   const rows = thirstyList();
   el.hidden = false; sitUI();
   if (!rows.length) { list.innerHTML = '<p class="wd-pop-sub">No plants need water right now.</p>'; return; }
@@ -2669,7 +2671,7 @@ function nearBench() {
 }
 function sitUI() {
   const el = $('.wd-sit', W.root); if (!el) return;
-  const blocked = W.mode === 'form' || burrowing() || !!$('.wd-pv', W.root) || !!W.overOn || ($('.wd-thirst', W.root) && !$('.wd-thirst', W.root).hidden) || sheetIsOpen();
+  const blocked = W.mode === 'form' || burrowing() || !!$('.wd-pv', W.root) || !!W.overOn || (thirstPop() && !thirstPop().hidden) || sheetIsOpen();
   if (blocked) { el.hidden = true; return; }
   const b = W.sit || nearBench();
   el.hidden = !b;
@@ -2773,12 +2775,12 @@ function bindUI(sig) {
   $('.wd-labels', r).addEventListener('click', (e) => { const b = e.target.closest('[data-id]'); if (b) openCard(Number(b.dataset.id)); }, sig);
   $('.wd-card', r).addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (!b) return; const id = Number(b.dataset.id); if (b.dataset.act === 'close') closeCard(); else if (b.dataset.act === 'drawer') W.hooks.openDrawer?.(id); else if (b.dataset.act === 'go') { closeCard(); teleport(id); } }, sig);
   const typing = (e) => { const t = e.target; return t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable); };
-  const blocked = () => W.paused || W.overOn || !!$('.wd-pv', r) || document.body.classList.contains('wr-on') || $('#drawer')?.classList.contains('on') || $('.wd-thirst', r)?.hidden === false;
+  const blocked = () => W.paused || W.overOn || !!$('.wd-pv', r) || document.body.classList.contains('wr-on') || $('#drawer')?.classList.contains('on') || thirstPop(r)?.hidden === false;
   const MOVE = ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift', 'q', 'e'];
-  addEventListener('keydown', (e) => { if (W?.intro || W?.tour) { if (e.key === 'Escape' || (!typing(e) && e.key !== 'Shift' && e.key !== 'Control' && e.key !== 'Alt' && e.key !== 'Meta' && e.key !== 'Tab')) { skipCineAll(); e.preventDefault(); } return; } if (sheetIsOpen()) { if (e.key === 'Escape') { closeSheet(); e.preventDefault(); } else if (e.key === 'Tab') trapSheetTab(e); return; } const pv = $('.wd-pv', r); if (pv) { if (e.key === 'Escape') { closePhotoPreview(); e.preventDefault(); } else if (e.key === 'Tab') trapTabIn(pv, e); return; } if (W?.overOn) { const ov = $('.wd-over', r); if (e.key === 'Escape' || (!typing(e) && e.key.toLowerCase() === 'o')) { closeOverview(); e.preventDefault(); } else if (e.key === 'Tab') trapTabIn(ov, e); return; } const th = $('.wd-thirst', r); if (th && th.hidden === false) { if (e.key === 'Escape') { closeThirst(); e.preventDefault(); } else if (e.key === 'Tab') trapTabIn(th, e); return; } if (e.key === 'Escape' && W?.cine) { setCine(false); e.preventDefault(); return; } if (blocked() || e.metaKey || e.ctrlKey || e.altKey) return; if (typing(e)) { if (e.key === 'Escape' && r.contains(e.target)) { e.target.blur(); e.preventDefault(); } return; } const k = e.key.toLowerCase();
+  addEventListener('keydown', (e) => { if (W?.intro || W?.tour) { if (e.key === 'Escape' || (!typing(e) && e.key !== 'Shift' && e.key !== 'Control' && e.key !== 'Alt' && e.key !== 'Meta' && e.key !== 'Tab')) { skipCineAll(); e.preventDefault(); } return; } if (sheetIsOpen()) { if (e.key === 'Escape') { closeSheet(); e.preventDefault(); } else if (e.key === 'Tab') trapSheetTab(e); return; } const pv = $('.wd-pv', r); if (pv) { if (e.key === 'Escape') { closePhotoPreview(); e.preventDefault(); } else if (e.key === 'Tab') trapTabIn(pv, e); return; } if (W?.overOn) { const ov = $('.wd-over', r); if (e.key === 'Escape' || (!typing(e) && e.key.toLowerCase() === 'o')) { closeOverview(); e.preventDefault(); } else if (e.key === 'Tab') trapTabIn(ov, e); return; } const th = thirstPop(r); if (th && th.hidden === false) { if (e.key === 'Escape') { closeThirst(); e.preventDefault(); } else if (e.key === 'Tab') trapTabIn(th, e); return; } if (e.key === 'Escape' && W?.cine) { setCine(false); e.preventDefault(); return; } if (blocked() || e.metaKey || e.ctrlKey || e.altKey) return; if (typing(e)) { if (e.key === 'Escape' && r.contains(e.target)) { e.target.blur(); e.preventDefault(); } return; } const k = e.key.toLowerCase();
     if (k === 'e' && (W.sit || nearBench())) { sitToggle(); W.keys.delete('e'); e.preventDefault(); return; }
     if (MOVE.includes(k) || k === ' ' || k === 'r' || k === 'c' || k === 'z') { W.keys.add(k); if (k.startsWith('arrow') || k === ' ') e.preventDefault(); }
-    if (k === 'escape') { if ($('.wd-pv', r)) { closePhotoPreview(); e.preventDefault(); return; } if ($('.wd-sheet', r) && !$('.wd-sheet', r).hidden) { closeSheet(); e.preventDefault(); return; } if ($('.wd-over', r) && !$('.wd-over', r).hidden) { closeOverview(); e.preventDefault(); return; } if ($('.wd-thirst', r) && !$('.wd-thirst', r).hidden) { closeThirst(); e.preventDefault(); return; } const m = $('.wd-find-menu', r); if (m && !m.hidden) { findMenu(false); $('.wd-find', r)?.focus(); e.preventDefault(); return; } if (!$('.wd-card', r).hidden) { closeCard(); e.preventDefault(); return; } if (W.sit) { sitToggle(); e.preventDefault(); } return; }
+    if (k === 'escape') { if ($('.wd-pv', r)) { closePhotoPreview(); e.preventDefault(); return; } if ($('.wd-sheet', r) && !$('.wd-sheet', r).hidden) { closeSheet(); e.preventDefault(); return; } if ($('.wd-over', r) && !$('.wd-over', r).hidden) { closeOverview(); e.preventDefault(); return; } if (thirstPop(r) && !thirstPop(r).hidden) { closeThirst(); e.preventDefault(); return; } const m = $('.wd-find-menu', r); if (m && !m.hidden) { findMenu(false); $('.wd-find', r)?.focus(); e.preventDefault(); return; } if (!$('.wd-card', r).hidden) { closeCard(); e.preventDefault(); return; } if (W.sit) { sitToggle(); e.preventDefault(); } return; }
     if (k === 'f' || k === '/') { const inp = $('.wd-start:not([hidden]) input', r) || $('.wd-go input', r); inp?.focus(); inp?.select(); e.preventDefault(); return; }
     if (k === '?' || k === 'h') { const sh = $('.wd-sheet', r); if (sh && !sh.hidden) closeSheet(); else openSheet(); e.preventDefault(); return; }
     if (k === 'p') { photo(); e.preventDefault(); return; }
@@ -3041,9 +3043,9 @@ function updatePlot() {
   if (!key) { el.hidden = true; el.innerHTML = ''; return; }
   if (key === 'pond') { el.innerHTML = '<span>💧 The pond</span>'; el.hidden = false; return; }
   const me = W.pid && W.app.byId().get(W.pid), mine = !!(me && me.o && plot.owner === me.o.toLowerCase()), okAddr = /^0x[0-9a-f]{40}$/.test(plot.owner);
-  el.innerHTML = `<span></span>${thirst ? `<small class="wd-thirst"></small>` : ''}${plot.n > 1 ? '<button type="button" class="wd-mini" data-wallet>Also here</button>' : ''}`;
+  el.innerHTML = `<span></span>${thirst ? `<small class="wd-plot-thirst"></small>` : ''}${plot.n > 1 ? '<button type="button" class="wd-mini" data-wallet>Also here</button>' : ''}`;
   $('span', el).textContent = `${mine ? 'Your plot' : short(plot.owner) + "’s plot"} · ${plot.n} Pocket${plot.n === 1 ? '' : 's'}`;
-  const th = $('.wd-thirst', el); if (th) th.textContent = thirst === 1 ? '1 thirsty' : `${thirst} thirsty`;
+  const th = $('.wd-plot-thirst', el); if (th) th.textContent = thirst === 1 ? '1 thirsty' : `${thirst} thirsty`;
   $('[data-wallet]', el)?.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); showWalletList(); });
   el.hidden = false;
 }
@@ -3643,7 +3645,7 @@ function installDebugHooks() {
         }
       });
       window.__worldBounds = () => W.L ? { ...W.L.bounds, pond: { x: W.L.pond.x, z: W.L.pond.z, r: 7.5 } } : null;
-      window.__worldShowThirst = () => { showThirstList(); return !($('.wd-thirst', W.root)?.hidden); };
+      window.__worldShowThirst = () => { showThirstList(); return !!(thirstPop() && !thirstPop().hidden); };
       window.__worldFindMenu = (on) => { findMenu(on !== false); return !($('.wd-find-menu', W.root)?.hidden); };
       window.__worldClosePops = () => { closePhotoPreview(); closeThirst(); closeOverview(); closeSheet(); findMenu(false); hideSuggest(); if (W.tour) finishTour(true); const h = $('.wd-help', W.root); if (h) h.classList.add('gone'); W.root?.classList.add('hint-gone'); };
 
