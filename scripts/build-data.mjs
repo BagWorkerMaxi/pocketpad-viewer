@@ -13,3 +13,19 @@ const pockets = raw.pockets.map((p) => {
 const out = { generatedAt: raw.generatedAt, collection: raw.collection, stats: raw.stats, traitNames, pockets };
 writeFileSync(new URL('../public/data/snapshot.json', import.meta.url), JSON.stringify(out));
 console.log('snapshot.json', JSON.stringify(out).length, 'bytes');
+
+// Compact stage/rarity table used by /w/world/<id> Open Graph cards (lib/world-share.js).
+const si = traitNames.indexOf('Stage'), ri = traitNames.indexOf('Plant rarity');
+const sri = traitNames.indexOf('Spirit rank'), ti = traitNames.indexOf('Tier');
+const by = new Map(pockets.map((p) => [p.i, p]));
+const meta = [];
+for (let i = 1; i <= 2500; i++) {
+  const p = by.get(i);
+  if (!p) { meta.push(['', '', '']); continue; }
+  const a = Object.fromEntries(p.a || []);
+  const stage = p.d ? 'Spirit' : (a[si] || (p.w ? 'Plant' : 'Seed'));
+  const rarity = a[ri] || a[sri] || a[ti] || '';
+  meta.push([stage, rarity, '']);
+}
+writeFileSync(new URL('../lib/world-meta.json', import.meta.url), JSON.stringify({ traitGeneratedAt: raw.generatedAt, pockets: meta }));
+console.log('world-meta.json', meta.length, 'pockets');

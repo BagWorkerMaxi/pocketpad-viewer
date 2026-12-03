@@ -6,12 +6,23 @@
     "snapshot": "node scripts/snapshot.mjs && node scripts/build-data.mjs && python3 scripts/atlas.py",
     "build-data": "node scripts/build-data.mjs",
     "dev": "node scripts/dev-server.mjs",
-    "atlas": "python3 scripts/atlas.py"
+    "atlas": "python3 scripts/atlas.py",
+    "mp": "node multiplayer/dev-server.mjs",
+    "mp:sim": "node multiplayer/sim.mjs",
+    "build:three": "esbuild scripts/three-world-entry.mjs --bundle --format=esm --minify --legal-comments=none --outfile=public/vendor/three.world.min.js"
   },
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
     "@vercel/blob": "^2.9.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.2",
+    "three": "^0.170.0",
+    "ws": "^8.23.1"
+  },
+  "allowScripts": {
+    "esbuild@0.24.2": true
   }
 }

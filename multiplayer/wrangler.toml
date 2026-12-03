@@ -1,0 +1,22 @@
+# Pocket World multiplayer — Cloudflare Workers FREE plan.
+# Do not deploy until the owner approves a Cloudflare login.
+# Docs: README.md
+
+name = "pocket-world-mp"
+main = "worker.js"
+compatibility_date = "2025-11-01"
+
+# One Durable Object class, SQLite-backed (required on the free plan).
+# new_sqlite_classes is a one-time migration the first time you deploy.
+[[durable_objects.bindings]]
+name = "ROOM"
+class_name = "GardenRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["GardenRoom"]
+
+# Local port for `npx wrangler dev`. The garden (`npm run dev`) defaults to
+# 8787 and the Node protocol server (`npm run mp`) uses 8788, so this is 8790.
+[dev]
+port = 8790

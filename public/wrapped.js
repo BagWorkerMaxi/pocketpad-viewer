@@ -197,7 +197,6 @@ function pocketCards(app, p, X) {
     if (seg === 'plant' && ri.weather) rows.push([`Weather: ${ri.weather.name}`, ri.weather.desc]);
     if (seg === 'reveal' && ri.keeps) rows.push([`Keeps: ${ri.keeps.name}`, ri.keeps.desc]);
     if (seg !== 'reveal' && ri.rarityPerk) rows.push([`${seg === 'seed' ? 'Destined ' : ''}${ri.rarity} rarity perk`, ri.rarityPerk]);
-    if (seg === 'reveal' && ri.halo) rows.push(['Halo', 'A top 250 spirit starts with a halo shield']);
     rows.push([seg === 'reveal' ? 'Run starts with' : 'Run starts at', seg === 'plant' ? `${ri.start}h on the clock, day ${ri.startDay}` : seg === 'seed' ? '100% moisture' : ri.start + '% light']);
     }
     const lbs = (lb || []).map((e) => `${Cap(e.stage)} leaderboard: #${e.rank} · ${e.name} · ${fmtN(e.score)}`);
@@ -631,7 +630,7 @@ async function openInner(app, params, hooks, my) {
   if (params.mode === 'form') { simple('wallet', formHTML(params.msg), hooks.close); wireForm(app, hooks); return; }
   simple(params.mode === 'wallet' ? 'wallet' : 'plant', '<p class="wr-b wr-eye" style="--i:0">Pocket Wrapped</p><p class="wr-b wr-text dim" style="--i:1">Wrapping it up…</p>', hooks.close);
   if (params.mode === 'wallet') {
-    const addr = params.addr.toLowerCase(); await withTimeout(Promise.resolve(app.ready?.()).catch(() => {}), 3500);
+    const addr = params.addr.toLowerCase(); await withTimeout(Promise.resolve(app.ready?.()).catch(() => {}), 8000);
     if (my !== seq) return;
     const { cards, mine } = walletCards(app, addr, { ownersAgo: agoTxt(app.stateAt()) });
     if (!mine.length) { simple('wallet', `<p class="wr-b wr-eye" style="--i:0">Wallet Wrapped</p><h2 class="wr-b wr-title l" style="--i:1">${esc(short(addr))}</h2><p class="wr-b wr-text dim" style="--i:2">This wallet does not hold any Pockets right now. Check the address, or try another one.</p><a class="wr-b wr-link" data-ctl style="--i:3" href="#/wrapped">Try another</a>`, hooks.close); wireForm(app, hooks); return; }

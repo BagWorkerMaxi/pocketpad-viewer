@@ -24,7 +24,10 @@ image changed since the atlas was built is fetched individually, throttled to ~1
 
 ## Commands
 ```
-npm run dev        # local server on :8787 (serves public/ and runs api/*.js)
+npm run dev        # local garden server (default :8787, or $PORT; serves public/ and api/*.js)
+npm run mp         # local multiplayer WebSocket server on :8788 (same protocol as the Worker)
+npm run mp:sim     # 60–100 bot clients + protocol / budget checks (needs npm run mp)
 npm run snapshot   # refetch everything into data/raw.json and rebuild public/data/snapshot.json (~6 min) + rebuild atlases
-vercel deploy --prod   # deploy (Vercel Hobby, free). api/*.js become serverless functions.
+
+Multiplayer is Single-player by default. To try it locally: `npm run dev` and `npm run mp`, then open two tabs of the garden and choose Multiplayer on the start screen. The Cloudflare Worker is not deployed until the owner approves a login. Details: [`multiplayer/README.md`](multiplayer/README.md), [`WORLD.md`](WORLD.md).
 ```

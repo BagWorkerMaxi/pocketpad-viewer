@@ -303,6 +303,7 @@ async function refreshOne(id) {
   } catch { /* snapshot is fine */ }
 }
 function wrappedClose() {
+  if (wrappedBack && worldOn) { const b = wrappedBack; wrappedBack = ''; location.hash = b; return; }
   const m = (wrappedFrom || '').match(/^#\/?wrapped\/(\d+)(?:\/\d+)?\/?(?:\?from=(0x[0-9a-fA-F]{40}))?$/i), p = m ? S.byId.get(Number(m[1])) : null;
   if (m && m[2]) { const w = `#/wrapped/wallet/${m[2].toLowerCase()}`; location.hash = walletReturn.toLowerCase().startsWith(w) ? walletReturn : w; return; }
   location.hash = p ? `#/${{ seed: 'soil', plant: 'garden', reveal: 'heaven' }[p.seg]}/${p.i}` : `#/${S.view}`;
@@ -315,14 +316,94 @@ function setWrapped(on, params) {
   import('./wrapped.js').then((m) => { wrappedMod = m; if (!wrappedOn) return; m.openWrapped({ byId: () => S.byId, traitNames: () => S.traitNames, atlas: () => ATLAS, stateAt: () => S.stateAt, decorate, refresh: refreshOne, ready: () => stateP }, params, { close: wrappedClose }); })
     .catch(() => { el.innerHTML = '<div class="wr-shell"><p style="color:#fff;font:600 16px var(--sans)">Could not load Pocket Wrapped. <a style="color:#ffd98a" href="#/soil">Back to the almanac</a></p></div>'; });
 }
+// Pocket World (#/world, #/world/<id>, #/world/explore, #/world/random) lives in world.js (+ three.js), loaded on first visit.
+let worldOn = false, worldMod = null, wrappedBack = '';
+function parseWorldView(qs) {
+  if (!qs) return null;
+  try {
+    const num = (s, lo, hi) => {
+      if (s == null || s === '') return null;
+      const t = String(s).trim();
+      if (!/^[-+]?\d+(?:\.\d+)?$/.test(t)) return null;
+      const n = Number(t);
+      if (!Number.isFinite(n) || Math.abs(n) > 1e6) return null;
+      return lo != null ? Math.max(lo, Math.min(hi, n)) : n;
+    };
+    const q = new URLSearchParams(String(qs).slice(0, 400)), at = (q.get('at') || '').split(','), look = (q.get('look') || '').split(','), v = {};
+    const x = num(at[0], -500, 500), z = num(at[1], -500, 500);
+    if (x != null && z != null) { v.x = x; v.z = z; }
+    const yaw = num(look[0]); if (yaw != null) v.yaw = yaw;
+    const pitch = num(look[1], 0, 2); if (pitch != null) v.pitch = pitch;
+    const dist = num(look[2], 1, 80); if (dist != null) v.dist = dist;
+    return v.x != null || v.yaw != null || v.pitch != null || v.dist != null ? v : null;
+  } catch { return null; }
+}
+
+let worldLeaveT = 0;
+function setWorld(on, params) {
+  const el = $('#world3d');
+  const clearLeave = () => { if (worldLeaveT) { clearTimeout(worldLeaveT); worldLeaveT = 0; } el.classList.remove('wd-leave'); };
+  if (!on) {
+    if (!worldOn && !worldLeaveT) return;
+    worldOn = false;
+    worldMod?.pauseWorld?.(true);
+    const finish = () => {
+      worldLeaveT = 0; el.classList.remove('wd-leave'); el.hidden = true;
+      document.body.classList.remove('wd-on');
+      for (const q of ['header.top', 'main', 'footer.foot']) { const n = document.querySelector(q); if (n) n.inert = false; }
+      worldMod?.closeWorld();
+    };
+    if (el.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) { finish(); return; }
+    el.classList.add('wd-leave');
+    worldLeaveT = setTimeout(finish, 200);
+    return;
+  }
+  clearLeave();
+  if (!worldOn) {
+    worldOn = true; el.hidden = false; document.body.classList.add('wd-on');
+    for (const q of ['header.top', 'main', 'footer.foot']) { const n = document.querySelector(q); if (n) n.inert = true; }
+    if (!el.querySelector('.wd-cv')) {
+      el.innerHTML = '<div class="wd-boot"><div class="wd-boot-card"><p class="wd-eye">Pocket World</p><p class="wd-boot-msg">Planting the garden…</p></div></div>';
+    }
+  }
+  import('./world.js?v=20261202t').then((m) => { worldMod = m; if (!worldOn) return; m.openWorld({ byId: () => S.byId, traitNames: () => S.traitNames, atlas: () => ATLAS, ready: () => stateP }, params, { close: () => { const id = params?.id; const p = id && S.byId.get(id); const view = (p && { seed: 'soil', plant: 'garden', reveal: 'heaven' }[p.seg]) || S.view; location.hash = p ? `#/${view}/${p.i}` : `#/${view}`; }, openDrawer: (id) => openDetail(id) }); })
+    .catch(() => { el.innerHTML = '<div class="wd-fail"><div class="wd-panel"><h2>Pocket World</h2><p class="wd-sub">Could not load Pocket World. Check your connection and try again.</p><div class="wd-row"><a class="wd-btn alt" href="#/soil">Back to the almanac</a></div></div></div>'; });
+}
+let worldWarm = false;
+function warmWorld() {
+  if (worldWarm) return;
+  worldWarm = true;
+  try {
+    for (const href of ['/world.js?v=20261202t', '/vendor/three.module.min.js', '/world-data.js?v=20261202t']) {
+      const l = document.createElement('link'); l.rel = 'modulepreload'; l.href = href; l.crossOrigin = 'anonymous'; document.head.appendChild(l);
+    }
+  } catch {}
+  import('./world.js?v=20261202t').then((m) => { worldMod = m; }).catch(() => { worldWarm = false; });
+}
 let walletReturn = ''; // the exact wallet card you left from, so closing a Pocket opened from a wallet lands back on that card
 function route(e) {
   const old = e && e.oldURL ? e.oldURL.slice(e.oldURL.indexOf('#')) : '';
+  const wdm = location.hash.match(/^#\/?world(?:\/([^/?#]*))?\/?(?:\?([^#]*))?$/i) || (/^#\/?world(?:[/?]|$)/i.test(location.hash) ? [location.hash, '!', ''] : null);
+  if (wdm) {
+    const was = gameOn || memeOn;
+    if (wrappedOn) setWrapped(false);
+    if (gameOn) setGame(false);
+    if (memeOn) setMeme(false);
+    if (!S.list.length || was) { document.body.dataset.view = S.view; setView(S.view); }
+    closeDetail(true); wrappedBack = '';
+    const a = (wdm[1] || '').toLowerCase();
+    const view = parseWorldView(wdm[2]);
+    if (a === 'random') { const id = 1 + Math.floor(Math.random() * 2500); history.replaceState(null, '', `#/world/${id}`); setWorld(true, { mode: 'pocket', id, view }); return; }
+    setWorld(true, !a ? { mode: 'form' } : a === 'explore' ? { mode: 'explore', view } : /^\d{1,6}$/.test(a) ? { mode: 'pocket', id: Number(a), view } : { mode: 'pocket', id: NaN });
+    return;
+  }
   if (/\?from=0x/i.test(location.hash)) walletReturn = /^#\/?wrapped\/wallet\/0x[0-9a-f]{40}(\/\d+)?$/i.test(old) ? old : ''; // only trust a wallet we really came from
   // #/wrapped, #/wrapped/random, #/wrapped/<id>[/<card>][?from=0x…], #/wrapped/wallet[/<0x…>[/<card>]]
   const wm = location.hash.match(/^#\/?wrapped(?:\/(random)|\/wallet(?:\/(0x[0-9a-f]{40}))?|\/([^/?]+?))?(?:\/(\d+))?\/?(?:\?from=(0x[0-9a-f]{40}))?$/i)
     || (/^#\/?wrapped\/wallet\//i.test(location.hash) ? [location.hash, null, null, null, null, null, 'badaddr'] : /^#\/?wrapped(?:[/?]|$)/i.test(location.hash) ? [location.hash, null, null, null, null, null, 'badlink'] : null);
   if (wm) {
+    if (worldOn) { if (/^#\/?world/i.test(old)) wrappedBack = old; worldMod?.pauseWorld(true); }
+    else wrappedBack = '';
     const was = gameOn || memeOn;
     if (gameOn) { setGame(false); }
     if (memeOn) { setMeme(false); }
@@ -337,6 +418,7 @@ function route(e) {
     setWrapped(true, { mode: 'form' }); return;
   }
   if (wrappedOn) setWrapped(false);
+  if (worldOn) { setWorld(false); wrappedBack = ''; }
   const gm = location.hash.match(/^#\/?play(?:\/(\d+))?/);
   if (gm) { if (memeOn) setMeme(false); setGame(true, gm[1] ? Number(gm[1]) : null); return; }
   if (gameOn) { setGame(false); if (!location.hash.match(/^#\/?meme/)) { document.body.dataset.view = S.view; setView(S.view); } }
@@ -427,7 +509,7 @@ function renderDetail(p, meta, chainOwner, shares, loaded) {
     ${state}
     ${owner ? `<div class="box"><h3>Owner</h3><div class="owner"><a href="${EXPLORER}/address/${owner}" target="_blank" rel="noopener"><code>${short(owner)}</code></a>${chainOwner ? '<span class="verified">✓ read on-chain just now</span>' : loaded ? '' : '<span class="note" style="margin:0">checking chain…</span>'}</div></div>` : ''}
     <div class="box"><h3>Traits</h3><div class="traits">${traitsHTML || '<div class="skel"></div>'}</div></div>
-    <div class="links"><a class="btn" href="#/wrapped/${p.i}">Wrapped</a><a class="btn" href="#/meme/${p.i}">Make a meme</a><a class="btn" href="#/play/${p.i}">Play as #${p.i}</a><a class="btn ghost" href="${MARKET}/${p.i}" target="_blank" rel="noopener">Open on pocketpad.io ↗</a><a class="btn ghost" href="${EXPLORER}/token/${CONTRACT}/instance/${p.i}" target="_blank" rel="noopener">Explorer ↗</a></div>`;
+    <div class="links"><a class="btn" href="#/wrapped/${p.i}">Wrapped</a><a class="btn" href="#/meme/${p.i}">Make a meme</a><a class="btn" href="#/play/${p.i}">Play as #${p.i}</a><a class="btn" href="#/world/${p.i}">Roam in 3D</a><a class="btn ghost" href="${MARKET}/${p.i}" target="_blank" rel="noopener">Open on pocketpad.io ↗</a><a class="btn ghost" href="${EXPLORER}/token/${CONTRACT}/instance/${p.i}" target="_blank" rel="noopener">Explorer ↗</a></div>`;
   updateCountdown();
 }
 function updateCountdown() {
@@ -465,7 +547,7 @@ function bind() {
   window.addEventListener('scroll', () => { tip.hidden = true; }, { passive: true });
   let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { const mobile = innerWidth < 640; $('#world').style.setProperty('--tile', TILE[S.view][mobile ? 1 : 0] + 'px'); measure(); }, 150); });
   $('#dClose').addEventListener('click', () => closeDetail()); $('#scrim').addEventListener('click', () => closeDetail());
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDetail(); if (e.key === '/' && document.activeElement !== $('#q') && !document.body.classList.contains('wr-on')) { e.preventDefault(); $('#q').focus(); } });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDetail(); if (e.key === '/' && document.activeElement !== $('#q') && !document.body.classList.contains('wr-on') && !document.body.classList.contains('wd-on')) { e.preventDefault(); $('#q').focus(); } });
   $('#dBody').addEventListener('click', (e) => { const b = e.target.closest('[data-dn]'); if (!b) return; setNight(b.dataset.dn === 'night'); });
   $('#wrPromoForm').addEventListener('submit', (e) => { e.preventDefault(); const v = $('#wrPromoIn').value.trim().replace(/^#/, '');
     if (/^0x[0-9a-f]{40}$/i.test(v)) location.hash = '#/wrapped/wallet/' + v.toLowerCase(); else if (/^\d+$/.test(v)) location.hash = '#/wrapped/' + Number(v); else { const i = $('#wrPromoIn'); i.setCustomValidity?.(''); i.value = ''; i.placeholder = 'Type 1 to 2500, or a 0x address'; i.focus(); } });
@@ -481,8 +563,23 @@ function setNight(n) {
 
 (async function main() {
   bind();
-  await Promise.all([loadSnapshot(), fetch('/atlas/manifest.json').then((r) => r.ok ? r.json() : null).then((j) => { ATLAS = j; }).catch(() => {})]);
+  await Promise.all([loadSnapshot(), fetch('/atlas/manifest.json').then((r) => r.ok ? r.json() : null).then((j) => { ATLAS = j; if (j?.segments && typeof document !== 'undefined') {
+      for (const s of ['seed', 'plant', 'reveal']) {
+        const f = j.segments[s]?.day; if (!f) continue;
+        const href = '/atlas/' + String(f).replace(/\.webp$/i, '.png') + '?v=' + (j.v || 0);
+        if (document.querySelector('link[rel="preload"][href="' + href + '"]')) continue;
+        const l = document.createElement('link'); l.rel = 'preload'; l.as = 'image'; l.href = href;
+        document.head.appendChild(l);
+      }
+    } }).catch(() => {})]);
   route(); setLive();
+  // Prefetch World when the visitor aims at a World link (hover, focus or press), so the almanac stays lean.
+  const worldLink = (t) => t && t.closest && t.closest('a[href^="#/world"]');
+  const maybeWarm = (e) => { if (worldLink(e.target)) warmWorld(); };
+  document.addEventListener('pointerover', maybeWarm, { capture: true, passive: true });
+  document.addEventListener('pointerdown', maybeWarm, { capture: true, passive: true });
+  document.addEventListener('focusin', maybeWarm, { capture: true });
+  document.addEventListener('touchstart', maybeWarm, { capture: true, passive: true });
   refreshLive(); stateP = refreshState();
   setInterval(refreshLive, 60e3);
   setInterval(refreshState, 10 * 60e3);

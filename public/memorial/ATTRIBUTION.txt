@@ -1,0 +1,34 @@
+Warren Buffett portrait used in the Pocket World community memorial
+===================================================================
+
+File in this folder:
+  buffett.webp
+  A compressed copy of a cropped public-domain photograph, prepared
+  for a small framed plaque in Pocket World (lossy WebP, under 40 KB).
+
+Original work
+  Title:  Warren Buffett at the 2015 SelectUSA Investment Summit (cropped)
+  Date:   17 April 2015
+  Author: United States International Trade Administration
+          (an officer or employee of the U.S. federal government,
+          acting in an official capacity)
+  Source page (Wikimedia Commons):
+    https://commons.wikimedia.org/wiki/File:Warren_Buffett_at_the_2015_SelectUSA_Investment_Summit_(cropped).jpg
+  Original file:
+    https://upload.wikimedia.org/wikipedia/commons/d/d4/Warren_Buffett_at_the_2015_SelectUSA_Investment_Summit_%28cropped%29.jpg
+  Parent file:
+    https://commons.wikimedia.org/wiki/File:Warren_Buffett_at_the_2015_SelectUSA_Investment_Summit.jpg
+  Further source noted on the Commons page: a U.S. International Trade
+  Administration recording of the 2015 SelectUSA Investment Summit.
+
+License
+  Public domain in the United States as a work of the U.S. federal
+  government under 17 U.S.C. § 105.
+  The Wikimedia Commons file page also states: “This file has been
+  identified as being free of known restrictions under copyright law,
+  including all related and neighboring rights.”
+  Public Domain Mark 1.0 is also noted on the parent/related file pages.
+
+Attribution is not legally required for a U.S. government work in the
+public domain, but Pocket World credits the author and source on the
+memorial plaque, on the memorial card, and in WORLD.md.
