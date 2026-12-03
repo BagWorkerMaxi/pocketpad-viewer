@@ -2,6 +2,10 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "outputDirectory": "public",
   "functions": {
+    "api/arfile.js": {
+      "maxDuration": 15,
+      "includeFiles": "packs/ar-*.zip"
+    },
     "api/*.js": {
       "maxDuration": 60,
       "includeFiles": "lib/**"
@@ -92,10 +96,6 @@
           "value": "inline"
         },
         {
-          "key": "Content-Encoding",
-          "value": "identity"
-        },
-        {
           "key": "X-Content-Type-Options",
           "value": "nosniff"
         },
@@ -113,10 +113,6 @@
           "value": "model/gltf-binary"
         },
         {
-          "key": "Content-Encoding",
-          "value": "identity"
-        },
-        {
           "key": "X-Content-Type-Options",
           "value": "nosniff"
         },
@@ -128,6 +124,14 @@
     }
   ],
   "rewrites": [
+    {
+      "source": "/ar/pocket-:id(\\d+).usdz",
+      "destination": "/api/arfile?id=:id&ext=usdz"
+    },
+    {
+      "source": "/ar/pocket-:id(\\d+).glb",
+      "destination": "/api/arfile?id=:id&ext=glb"
+    },
     {
       "source": "/w/world/:wid",
       "destination": "/api/share?world=:wid"

@@ -519,10 +519,13 @@ function renderDetail(p, meta, chainOwner, shares, loaded) {
 // Phones open the room. Desktop keeps the drawer as it was: there is no camera to place it in.
 const AR_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const AR_ANDROID = /Android/i.test(navigator.userAgent) && !AR_IOS;
+// Chrome, Edge, Firefox and DuckDuckGo on iPhone are WebKit shells. They do not
+// open Quick Look from a tap the way Safari does: the tap navigates, and the
+// address must end in .usdz (a #fragment makes Chrome treat it as a web page).
+const AR_IOS_SHELL = AR_IOS && /CriOS\/|EdgiOS\/|FxiOS\/|DuckDuckGo\/|GSA\//.test(navigator.userAgent);
 function arLink(p) {
   // One image child, no text node. Safari only opens Quick Look in place for that shape.
-  // A text link makes it download the file, and that path warns about a 50 MB limit.
-  return `<a class="btn ar-room" hidden rel="ar" href="/ar/pocket-${p.i}.usdz#allowsContentScaling=1"><img alt="View in your room" src="/ar/view-in-room.svg" width="320" height="54"></a>`;
+  return `<a class="btn ar-room" hidden rel="ar" href="/ar/pocket-${p.i}.usdz"><img alt="View in your room" src="/ar/view-in-room.svg" width="320" height="54"></a>`;
 }
 function wireAr(el, p) {
   if (!AR_IOS && !AR_ANDROID) return;
@@ -531,6 +534,22 @@ function wireAr(el, p) {
     const glb = new URL(`/ar/pocket-${p.i}.glb`, location.href).href;
     const back = location.href.split('#')[0];
     el.href = `intent://arvr.google.com/scene-viewer/1.2?mode=ar_preferred&disable_occlusion=true&title=${encodeURIComponent('Pocket ' + p.i)}&file=${encodeURIComponent(glb)}#Intent;scheme=https;package=com.google.android.googlequicksearchbox;action=android.intent.action.VIEW;S.browser_fallback_url=${encodeURIComponent(back)};end;`;
+  } else if (AR_IOS_SHELL) {
+    el.addEventListener('click', (e) => {
+      // Stay on this page. A fresh image-only rel=ar anchor, clicked inside the
+      // tap, is what these browsers hand to Quick Look.
+      e.preventDefault();
+      const a = document.createElement('a');
+      a.rel = 'ar';
+      a.href = new URL(`/ar/pocket-${p.i}.usdz`, location.href).href;
+      const img = document.createElement('img');
+      img.alt = '';
+      a.appendChild(img);
+      a.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    });
   }
   el.hidden = false;
 }

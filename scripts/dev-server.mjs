@@ -18,6 +18,12 @@ createServer(async (req, res) => {
       const r = await fn(new Request(url, { method: 'GET', headers: { ...req.headers, 'x-forwarded-for': req.headers['x-forwarded-for'] || req.socket.remoteAddress } }));
       res.writeHead(r.status, Object.fromEntries(r.headers)); res.end(Buffer.from(await r.arrayBuffer())); return;
     }
+    const model = url.pathname.match(/^\/ar\/pocket-(\d+)\.(usdz|glb)$/);
+    if (model) {
+      url.pathname = '/api/arfile';
+      url.searchParams.set('id', model[1]);
+      url.searchParams.set('ext', model[2]);
+    }
     if (url.pathname.startsWith('/api/')) {
       const name = url.pathname.slice(5).replace(/[^a-z]/g, '');
       const key = url.pathname + url.search, hit = cache.get(key);

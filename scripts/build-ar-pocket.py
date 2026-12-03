@@ -22,13 +22,14 @@ Requires Pillow. From the repo root:
 
   python3 scripts/build-ar-pocket.py
 """
-import io, json, math, os, struct, zlib
+import io, json, math, os, struct, zipfile, zlib
 from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ATLAS = os.path.join(ROOT, 'public', 'atlas')
 MANIFEST = os.path.join(ATLAS, 'manifest.json')
 OUT = os.path.join(ROOT, 'public', 'ar')
+PACK = os.path.join(ROOT, 'packs')
 
 # #341's trimmed day sprite is 22 px tall. 20 cm keeps that plant the same size.
 PIX = 0.20 / 22
@@ -114,10 +115,26 @@ def main():
         if abs(sprite.size[1] * PIX - 0.20) > 1e-9 and sprite.size[1] == 22:
             raise SystemExit('#341 scale drifted')
     json.dump({'v': 1, 'pix': PIX, 'spiritGap': SPIRIT_GAP, 'items': items}, open(INDEX, 'w'), separators=(',', ':'))
+    pack_models()
     print(f'done in {__import__("time").time() - t0:.1f}s  files {len(items)}  bytes {bytes_out}  failed {len(failed)}')
     if failed:
         print('FAILED', ','.join(str(f[0]) for f in failed))
         raise SystemExit(1)
+
+def pack_models():
+    # One archive per format, stored (not deflated). The git deploy ships these
+    # two files. Thousands of separate models never made it into the deployment,
+    # and the host then fetched each one from jsDelivr.
+    os.makedirs(PACK, exist_ok=True)
+    for ext in ('usdz', 'glb'):
+        dest = os.path.join(PACK, f'ar-{ext}.zip')
+        tmp = dest + '.tmp'
+        names = sorted(n for n in os.listdir(OUT) if n.startswith('pocket-') and n.endswith('.' + ext))
+        with zipfile.ZipFile(tmp, 'w', compression=zipfile.ZIP_STORED, allowZip64=False) as z:
+            for name in names:
+                z.write(os.path.join(OUT, name), name)
+        os.replace(tmp, dest)
+        print(f'packed {len(names)} {ext} -> {dest} ({os.path.getsize(dest)} bytes)')
 
 def crop_cell(atlas, cell):
     x, y, cw, ch = cell[:4]
