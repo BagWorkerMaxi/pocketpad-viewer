@@ -4,5 +4,5 @@
     <path d="M28 14.5 42 22.2v15.6L28 45.5 14 37.8V22.2Z"/>
     <path d="M28 14.5v15.2L14 37.8M28 29.7 42 37.8M28 29.7V45.5"/>
   </g>
-  <text x="178" y="33" text-anchor="middle" fill="#f4f8e8" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif" font-size="17" font-weight="650">View in your room</text>
+  <text x="178" y="33" text-anchor="middle" fill="#f4f8e8" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif" font-size="17" font-weight="650">View AR</text>
 </svg>

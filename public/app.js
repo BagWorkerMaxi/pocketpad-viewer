@@ -525,7 +525,7 @@ const AR_ANDROID = /Android/i.test(navigator.userAgent) && !AR_IOS;
 const AR_IOS_SHELL = AR_IOS && /CriOS\/|EdgiOS\/|FxiOS\/|DuckDuckGo\/|GSA\//.test(navigator.userAgent);
 function arLink(p) {
   // One image child, no text node. Safari only opens Quick Look in place for that shape.
-  return `<a class="btn ar-room" hidden rel="ar" href="/ar/pocket-${p.i}.usdz"><img alt="View in your room" src="/ar/view-in-room.svg" width="320" height="54"></a>`;
+  return `<a class="btn ar-room" hidden rel="ar" href="/ar/pocket-${p.i}.usdz"><img alt="View AR" src="/ar/view-in-room.svg" width="320" height="54"></a>`;
 }
 function wireAr(el, p) {
   if (!AR_IOS && !AR_ANDROID) return;
