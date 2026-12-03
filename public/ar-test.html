@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#1a110b">
+<title>Pocket 341</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,560;9..144,650&family=Inter:wght@450;560;650&family=Pixelify+Sans:wght@500&display=swap" rel="stylesheet">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    min-height: 100vh;
+    min-height: 100dvh;
+    color: #f3e6cf;
+    font-family: Inter, system-ui, sans-serif;
+    background:
+      radial-gradient(880px 420px at 50% -12%, #6a4630 0%, transparent 60%),
+      linear-gradient(180deg, #2a1b12 0%, #120b07 100%);
+    -webkit-font-smoothing: antialiased;
+  }
+  main {
+    width: min(460px, 100%);
+    margin: 0 auto;
+    padding: calc(16px + env(safe-area-inset-top)) 20px calc(18px + env(safe-area-inset-bottom));
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+  .eye {
+    margin: 0 0 4px;
+    font-family: "Pixelify Sans", ui-monospace, monospace;
+    font-size: 13px;
+    letter-spacing: .16em;
+    text-transform: uppercase;
+    color: #e9a55a;
+  }
+  h1 {
+    margin: 0;
+    font-family: Fraunces, Georgia, serif;
+    font-weight: 650;
+    font-size: clamp(36px, 10vw, 46px);
+    letter-spacing: -.03em;
+    line-height: .95;
+    font-variation-settings: "opsz" 80, "SOFT" 40;
+  }
+  .meta { margin: 8px 0 14px; color: #b59c7d; font-size: 14px; }
+  .stage {
+    position: relative;
+    width: 100%;
+    height: 420px;
+    height: min(48svh, 460px);
+    min-height: 300px;
+    border-radius: 28px;
+    overflow: hidden;
+    background:
+      radial-gradient(120% 80% at 50% 28%, #fffaf2 0%, #f3e7d4 46%, #e4d3b8 100%);
+    box-shadow:
+      0 28px 50px -32px rgba(0, 0, 0, .85),
+      inset 0 0 0 1px rgba(255, 255, 255, .45);
+  }
+  .fallback {
+    position: absolute;
+    inset: 7% 12% 8%;
+    width: calc(100% - 24%);
+    height: calc(100% - 15%);
+    object-fit: contain;
+    pointer-events: none;
+    z-index: 0;
+  }
+  .stage.ready .fallback { opacity: 0; transition: opacity .35s ease; }
+  model-viewer {
+    position: absolute;
+    inset: 0;
+    width: 100% !important;
+    height: 100% !important;
+    background: transparent;
+    z-index: 1;
+    --poster-color: transparent;
+    --progress-bar-color: rgba(90, 58, 34, .4);
+    --progress-bar-height: 3px;
+  }
+  model-viewer::part(default-ar-button) { display: none !important; }
+  .ar-badge {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    width: 100%;
+    max-width: 420px;
+    min-height: 54px;
+    margin-top: 16px;
+    padding: 8px 18px;
+    border-radius: 16px;
+    background: #111;
+    color: #fff;
+    text-decoration: none;
+    font-weight: 650;
+    font-size: 17px;
+    letter-spacing: -.011em;
+    box-shadow: 0 12px 28px -16px rgba(0, 0, 0, .8);
+    -webkit-tap-highlight-color: transparent;
+  }
+  .ar-badge img { width: 30px; height: 30px; display: block; }
+  .ar-badge:active { transform: scale(.985); }
+  .ar-badge:focus-visible { outline: 2px solid #e9a55a; outline-offset: 3px; }
+  .hint {
+    margin: 14px 0 0;
+    max-width: 36em;
+    color: #d9c4a6;
+    font-size: 14.5px;
+    line-height: 1.45;
+  }
+  .fine {
+    margin: 10px 0 0;
+    max-width: 36em;
+    color: #7d6550;
+    font-size: 12px;
+    line-height: 1.45;
+  }
+</style>
+</head>
+<body>
+<main>
+  <p class="eye">Pocket #341</p>
+  <h1>Corpse Flower</h1>
+  <p class="meta">Epic</p>
+  <div class="stage" id="stage">
+    <img class="fallback" src="/ar/pocket-341.png" alt="Pocket 341, a pixel-art plant in a pot" width="640" height="800">
+    <model-viewer
+      id="mv"
+      src="/ar/pocket-341.glb"
+      ios-src="/ar/pocket-341.usdz"
+      poster="/ar/pocket-341.png"
+      alt="Pocket 341, a pixel-art plant standing in a pot"
+      ar
+      ar-modes="webxr scene-viewer quick-look"
+      camera-controls
+      touch-action="pan-y"
+      autoplay
+      animation-name="Idle"
+      environment-image="neutral"
+      exposure="1.15"
+      shadow-intensity="0"
+      shadow-softness="1"
+      camera-target="0m 0.095m 0m"
+      camera-orbit="24deg 76deg auto"
+      field-of-view="27deg"
+      min-camera-orbit="auto auto 40%"
+      max-camera-orbit="auto auto 220%"
+      interaction-prompt="none"
+      reveal="auto">
+    </model-viewer>
+  </div>
+  <a id="arBtn" class="ar-badge" rel="ar" href="/ar/pocket-341.usdz#allowsContentScaling=1">
+    <img src="/ar/ar-badge.svg" alt="" width="30" height="30">
+    <span>View in your room</span>
+  </a>
+  <p class="hint">Place it on the floor or a table. Walk around it, pinch to resize, and use the camera’s photo and video controls.</p>
+  <p class="fine">On iPhone, open this page in Safari. Unofficial fan test. Not affiliated with Pocket Pad.</p>
+</main>
+<script type="module" src="/vendor/model-viewer.min.js"></script>
+<script>
+(function () {
+  var btn = document.getElementById('arBtn');
+  var mv = document.getElementById('mv');
+  var stage = document.getElementById('stage');
+  var ua = navigator.userAgent || '';
+  var ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  var android = /Android/i.test(ua) && !ios;
+  if (android) {
+    var glb = new URL('/ar/pocket-341.glb', location.href).href;
+    var back = new URL(location.href);
+    back.hash = '';
+    btn.removeAttribute('rel');
+    btn.href = 'intent://arvr.google.com/scene-viewer/1.2?mode=ar_preferred&disable_occlusion=true&title='
+      + encodeURIComponent('Pocket 341')
+      + '&file=' + encodeURIComponent(glb)
+      + '#Intent;scheme=https;package=com.google.android.googlequicksearchbox;action=android.intent.action.VIEW;S.browser_fallback_url='
+      + encodeURIComponent(back.href) + ';end;';
+  }
+  btn.addEventListener('click', function (e) {
+    if (ios) return;
+    if (mv && typeof mv.activateAR === 'function' && mv.canActivateAR) {
+      e.preventDefault();
+      mv.activateAR();
+    }
+  });
+  if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    mv.removeAttribute('autoplay');
+  }
+  function showModel() { stage.classList.add('ready'); }
+  mv.addEventListener('load', showModel);
+  if (mv.loaded) showModel();
+})();
+</script>
+</body>
+</html>

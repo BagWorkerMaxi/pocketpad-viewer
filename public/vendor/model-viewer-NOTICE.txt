@@ -1,0 +1,7 @@
+@google/model-viewer 4.4.0
+Copyright 2019 Google LLC
+Licensed under the Apache License, Version 2.0. See model-viewer-LICENSE.txt.
+
+The minified bundle also contains third-party code, including lit (BSD-3-Clause)
+and three.js (MIT). Those notices are preserved inside model-viewer.min.js.
+Upstream: https://github.com/google/model-viewer
