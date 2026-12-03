@@ -121,20 +121,40 @@ def main():
         print('FAILED', ','.join(str(f[0]) for f in failed))
         raise SystemExit(1)
 
+# The file-upload API rejects anything over 8,388,608 bytes. Parts stay under 6 MB.
+PART_LIMIT = 6_000_000
+
 def pack_models():
-    # One archive per format, stored (not deflated). The git deploy ships these
-    # two files. Thousands of separate models never made it into the deployment,
-    # and the host then fetched each one from jsDelivr.
+    # Stored (not deflated) zip parts. The deploy reads these directly; it does
+    # not fetch models from jsDelivr.
     os.makedirs(PACK, exist_ok=True)
+    for name in os.listdir(PACK):
+        if name.startswith('ar-usdz') or name.startswith('ar-glb'):
+            os.remove(os.path.join(PACK, name))
     for ext in ('usdz', 'glb'):
-        dest = os.path.join(PACK, f'ar-{ext}.zip')
-        tmp = dest + '.tmp'
         names = sorted(n for n in os.listdir(OUT) if n.startswith('pocket-') and n.endswith('.' + ext))
-        with zipfile.ZipFile(tmp, 'w', compression=zipfile.ZIP_STORED, allowZip64=False) as z:
-            for name in names:
-                z.write(os.path.join(OUT, name), name)
-        os.replace(tmp, dest)
-        print(f'packed {len(names)} {ext} -> {dest} ({os.path.getsize(dest)} bytes)')
+        groups, group, used = [], [], 22
+        for name in names:
+            size = os.path.getsize(os.path.join(OUT, name))
+            overhead = 30 + len(name) + 46 + len(name) + 64
+            if group and used + size + overhead > PART_LIMIT:
+                groups.append(group)
+                group, used = [], 22
+            group.append(name)
+            used += size + overhead
+        if group:
+            groups.append(group)
+        for i, members in enumerate(groups):
+            dest = os.path.join(PACK, f'ar-{ext}-{i:02d}.zip')
+            tmp = dest + '.tmp'
+            with zipfile.ZipFile(tmp, 'w', compression=zipfile.ZIP_STORED, allowZip64=False) as z:
+                for name in members:
+                    z.write(os.path.join(OUT, name), name)
+            os.replace(tmp, dest)
+            size = os.path.getsize(dest)
+            if size >= PART_LIMIT or size >= 8_388_608:
+                raise SystemExit(f'{dest} is {size} bytes, over the upload limit')
+            print(f'packed {len(members)} {ext} -> {dest} ({size} bytes)')
 
 def crop_cell(atlas, cell):
     x, y, cw, ch = cell[:4]

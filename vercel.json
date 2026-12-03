@@ -2,13 +2,17 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "outputDirectory": "public",
   "functions": {
-    "api/arfile.js": {
-      "maxDuration": 15,
-      "includeFiles": "packs/ar-*.zip"
-    },
-    "api/*.js": {
+    "api/{img,live,og-world,pocket,scores,share,state}.js": {
       "maxDuration": 60,
       "includeFiles": "lib/**"
+    },
+    "api/usd*.js": {
+      "maxDuration": 60,
+      "includeFiles": "packs/ar-usdz-*.zip"
+    },
+    "api/gl*.js": {
+      "maxDuration": 60,
+      "includeFiles": "packs/ar-glb-*.zip"
     }
   },
   "headers": [
@@ -126,11 +130,11 @@
   "rewrites": [
     {
       "source": "/ar/pocket-:id(\\d+).usdz",
-      "destination": "/api/arfile?id=:id&ext=usdz"
+      "destination": "/api/usdz?id=:id"
     },
     {
       "source": "/ar/pocket-:id(\\d+).glb",
-      "destination": "/api/arfile?id=:id&ext=glb"
+      "destination": "/api/glb?id=:id"
     },
     {
       "source": "/w/world/:wid",

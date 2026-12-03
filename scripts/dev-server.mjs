@@ -20,9 +20,8 @@ createServer(async (req, res) => {
     }
     const model = url.pathname.match(/^\/ar\/pocket-(\d+)\.(usdz|glb)$/);
     if (model) {
-      url.pathname = '/api/arfile';
+      url.pathname = model[2] === 'usdz' ? '/api/usdz' : '/api/glb';
       url.searchParams.set('id', model[1]);
-      url.searchParams.set('ext', model[2]);
     }
     if (url.pathname.startsWith('/api/')) {
       const name = url.pathname.slice(5).replace(/[^a-z]/g, '');
