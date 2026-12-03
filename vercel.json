@@ -81,7 +81,7 @@
       ]
     },
     {
-      "source": "/ar/pocket-341.usdz",
+      "source": "/ar/pocket-:id(\\d+).usdz",
       "headers": [
         {
           "key": "Content-Type",
@@ -98,7 +98,7 @@
       ]
     },
     {
-      "source": "/ar/pocket-341.glb",
+      "source": "/ar/pocket-:id(\\d+).glb",
       "headers": [
         {
           "key": "Content-Type",

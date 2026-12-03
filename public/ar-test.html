@@ -49,7 +49,31 @@
     line-height: .95;
     font-variation-settings: "opsz" 80, "SOFT" 40;
   }
-  .meta { margin: 8px 0 14px; color: #b59c7d; font-size: 14px; }
+  .meta { margin: 8px 0 12px; color: #b59c7d; font-size: 14px; }
+  .stages {
+    display: flex;
+    gap: 8px;
+    width: 100%;
+    margin: 0 0 14px;
+  }
+  .stages button {
+    flex: 1;
+    min-height: 40px;
+    border: 1px solid rgba(233, 165, 90, .28);
+    border-radius: 999px;
+    background: transparent;
+    color: #d9c4a6;
+    font: inherit;
+    font-weight: 650;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .stages button[aria-selected="true"] {
+    background: #f3e6cf;
+    color: #1a110b;
+    border-color: #f3e6cf;
+  }
+  .stages button:focus-visible { outline: 2px solid #e9a55a; outline-offset: 3px; }
   .stage {
     position: relative;
     width: 100%;
@@ -127,9 +151,14 @@
 </head>
 <body>
 <main>
-  <p class="eye">Pocket #341</p>
-  <h1>Corpse Flower</h1>
-  <p class="meta">Epic</p>
+  <p class="eye" id="eye">Pocket #341</p>
+  <h1 id="title">Corpse Flower</h1>
+  <p class="meta" id="meta">Plant · Epic</p>
+  <div class="stages" role="tablist" aria-label="Stage">
+    <button type="button" role="tab" id="tab-seed" data-stage="seed" aria-selected="false">Seed</button>
+    <button type="button" role="tab" id="tab-plant" data-stage="plant" aria-selected="true">Plant</button>
+    <button type="button" role="tab" id="tab-spirit" data-stage="spirit" aria-selected="false">Spirit</button>
+  </div>
   <div class="stage" id="stage">
     <img class="fallback" src="/ar/pocket-341.png" alt="Pocket 341, a pixel-art plant in a pot" width="640" height="800">
     <model-viewer
@@ -148,7 +177,7 @@
       exposure="1.15"
       shadow-intensity="0"
       shadow-softness="1"
-      camera-target="0m 0.095m 0m"
+      camera-target="auto"
       camera-orbit="24deg 76deg auto"
       field-of-view="27deg"
       min-camera-orbit="auto auto 40%"
@@ -167,23 +196,54 @@
 <script type="module" src="/vendor/model-viewer.min.js"></script>
 <script>
 (function () {
+  var POCKETS = {
+    seed: { id: 26, name: 'Sun Daisy', line: 'Seed · Common', alt: 'Pocket 26, a pixel-art seed in a basket' },
+    plant: { id: 341, name: 'Corpse Flower', line: 'Plant · Epic', alt: 'Pocket 341, a pixel-art plant in a pot' },
+    spirit: { id: 285, name: 'Meadow Fern', line: 'Spirit · Common', alt: 'Pocket 285, a pixel-art spirit' }
+  };
   var btn = document.getElementById('arBtn');
   var mv = document.getElementById('mv');
   var stage = document.getElementById('stage');
+  var fallback = stage.querySelector('.fallback');
   var ua = navigator.userAgent || '';
   var ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   var android = /Android/i.test(ua) && !ios;
-  if (android) {
-    var glb = new URL('/ar/pocket-341.glb', location.href).href;
-    var back = new URL(location.href);
-    back.hash = '';
-    btn.removeAttribute('rel');
-    btn.href = 'intent://arvr.google.com/scene-viewer/1.2?mode=ar_preferred&disable_occlusion=true&title='
-      + encodeURIComponent('Pocket 341')
-      + '&file=' + encodeURIComponent(glb)
-      + '#Intent;scheme=https;package=com.google.android.googlequicksearchbox;action=android.intent.action.VIEW;S.browser_fallback_url='
-      + encodeURIComponent(back.href) + ';end;';
+  var current = 'plant';
+  function file(id, ext) { return '/ar/pocket-' + id + '.' + ext; }
+  function apply(key) {
+    var p = POCKETS[key];
+    current = key;
+    document.getElementById('eye').textContent = 'Pocket #' + p.id;
+    document.getElementById('title').textContent = p.name;
+    document.getElementById('meta').textContent = p.line;
+    fallback.src = file(p.id, 'png');
+    fallback.alt = p.alt;
+    mv.alt = p.alt;
+    mv.setAttribute('poster', file(p.id, 'png'));
+    mv.setAttribute('src', file(p.id, 'glb'));
+    mv.setAttribute('ios-src', file(p.id, 'usdz'));
+    stage.classList.remove('ready');
+    ['seed', 'plant', 'spirit'].forEach(function (k) {
+      document.getElementById('tab-' + k).setAttribute('aria-selected', k === key ? 'true' : 'false');
+    });
+    if (android) {
+      var glb = new URL(file(p.id, 'glb'), location.href).href;
+      var back = new URL(location.href);
+      back.hash = '';
+      btn.removeAttribute('rel');
+      btn.href = 'intent://arvr.google.com/scene-viewer/1.2?mode=ar_preferred&disable_occlusion=true&title='
+        + encodeURIComponent('Pocket ' + p.id)
+        + '&file=' + encodeURIComponent(glb)
+        + '#Intent;scheme=https;package=com.google.android.googlequicksearchbox;action=android.intent.action.VIEW;S.browser_fallback_url='
+        + encodeURIComponent(back.href) + ';end;';
+    } else {
+      btn.setAttribute('rel', 'ar');
+      btn.href = file(p.id, 'usdz') + '#allowsContentScaling=1';
+    }
   }
+  document.querySelectorAll('.stages button').forEach(function (b) {
+    b.addEventListener('click', function () { apply(b.getAttribute('data-stage')); });
+  });
   btn.addEventListener('click', function (e) {
     if (ios) return;
     if (mv && typeof mv.activateAR === 'function' && mv.canActivateAR) {
@@ -196,6 +256,7 @@
   }
   function showModel() { stage.classList.add('ready'); }
   mv.addEventListener('load', showModel);
+  apply(current);
   if (mv.loaded) showModel();
 })();
 </script>
