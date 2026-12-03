@@ -81,7 +81,7 @@
       ]
     },
     {
-      "source": "/ar/pocket-:id(\\d+).usdz",
+      "source": "/ar/(.*\\.usdz)",
       "headers": [
         {
           "key": "Content-Type",
@@ -92,21 +92,37 @@
           "value": "inline"
         },
         {
+          "key": "Content-Encoding",
+          "value": "identity"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
           "key": "Cache-Control",
-          "value": "public, max-age=3600"
+          "value": "public, max-age=86400"
         }
       ]
     },
     {
-      "source": "/ar/pocket-:id(\\d+).glb",
+      "source": "/ar/(.*\\.glb)",
       "headers": [
         {
           "key": "Content-Type",
           "value": "model/gltf-binary"
         },
         {
+          "key": "Content-Encoding",
+          "value": "identity"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
           "key": "Cache-Control",
-          "value": "public, max-age=3600"
+          "value": "public, max-age=86400"
         }
       ]
     }

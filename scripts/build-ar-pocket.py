@@ -32,13 +32,16 @@ OUT = os.path.join(ROOT, 'public', 'ar')
 
 # #341's trimmed day sprite is 22 px tall. 20 cm keeps that plant the same size.
 PIX = 0.20 / 22
-UPSCALE = 8
-# Whole-card sway. Small enough to read as idle, and it cannot detach a part.
+# Each art pixel becomes a block of texels. Quick Look filters textures, so a
+# bigger block keeps the edge hard. 16 is the point where a close look stays
+# crisp and the PNG is still tiny, because the blocks are flat colour.
+UPSCALE = 16
+# Whole-card sway. Slow and small, sampled often enough that the sine stays smooth.
 FPS = 24
-PERIOD_S = 3.0
-CYCLES = 4
-SWAY_DEG = 1.6
-BOB_M = 0.0025
+PERIOD_S = 6.0
+CYCLES = 2
+SWAY_DEG = 0.65
+BOB_M = 0.001
 # Spirits hover. The gap is part of the mesh, so every piece hovers together.
 SPIRIT_GAP = 0.032
 
@@ -74,7 +77,7 @@ def main():
     t0 = __import__('time').time()
     for n, (pid, seg, gap, cell) in enumerate(jobs, 1):
         stem = str(cell[4]) if len(cell) > 4 else ''
-        fp = f'{seg}:{stem}:{cell[2]}x{cell[3]}'
+        fp = f'v3:{seg}:{stem}:{cell[2]}x{cell[3]}'
         glb_path = os.path.join(OUT, f'pocket-{pid}.glb')
         usdz_path = os.path.join(OUT, f'pocket-{pid}.usdz')
         fresh = previous.get(str(pid)) == fp and os.path.exists(glb_path) and os.path.exists(usdz_path)
@@ -143,14 +146,13 @@ def bake_texture(sprite):
                         r, g, b, _a = src[nx, ny]
                         px[x, y] = (r, g, b, 0)
                         break
-    # Force a hard cutout. Partial alpha is what fringes into dashes.
-    out = img.resize((w * UPSCALE, h * UPSCALE), Image.NEAREST)
-    op = out.load()
-    for y in range(out.height):
-        for x in range(out.width):
-            r, g, b, a = op[x, y]
-            op[x, y] = (r, g, b, 255 if a >= 128 else 0)
-    return out
+    # Hard cutout on the tiny sprite, then nearest upscale. Filtering a block of
+    # identical texels stays on that colour until the very edge.
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = px[x, y]
+            px[x, y] = (r, g, b, 255 if a >= 128 else 0)
+    return img.resize((w * UPSCALE, h * UPSCALE), Image.NEAREST)
 
 def bake_poster(tex):
     canvas = Image.new('RGBA', (640, 800), (0, 0, 0, 0))
@@ -182,7 +184,7 @@ def card_mesh(w, h, gap):
 
 def keys():
     duration_s = PERIOD_S * CYCLES
-    frames = list(range(0, int(round(duration_s * FPS)), 3))
+    frames = list(range(0, int(round(duration_s * FPS)), 2))
     end = int(round(duration_s * FPS))
     if frames[-1] != end:
         frames.append(end)

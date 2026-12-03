@@ -520,7 +520,9 @@ function renderDetail(p, meta, chainOwner, shares, loaded) {
 const AR_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const AR_ANDROID = /Android/i.test(navigator.userAgent) && !AR_IOS;
 function arLink(p) {
-  return `<a class="btn ar-room" hidden rel="ar" href="/ar/pocket-${p.i}.usdz#allowsContentScaling=1">View in your room</a>`;
+  // One image child, no text node. Safari only opens Quick Look in place for that shape.
+  // A text link makes it download the file, and that path warns about a 50 MB limit.
+  return `<a class="btn ar-room" hidden rel="ar" href="/ar/pocket-${p.i}.usdz#allowsContentScaling=1"><img alt="View in your room" src="/ar/view-in-room.svg" width="320" height="54"></a>`;
 }
 function wireAr(el, p) {
   if (!AR_IOS && !AR_ANDROID) return;

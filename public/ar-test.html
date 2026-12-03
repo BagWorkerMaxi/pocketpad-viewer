@@ -111,26 +111,16 @@
   }
   model-viewer::part(default-ar-button) { display: none !important; }
   .ar-badge {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
+    display: block;
     width: 100%;
     max-width: 420px;
-    min-height: 54px;
     margin-top: 16px;
-    padding: 8px 18px;
-    border-radius: 16px;
-    background: #111;
-    color: #fff;
+    padding: 0;
+    background: transparent;
     text-decoration: none;
-    font-weight: 650;
-    font-size: 17px;
-    letter-spacing: -.011em;
-    box-shadow: 0 12px 28px -16px rgba(0, 0, 0, .8);
     -webkit-tap-highlight-color: transparent;
   }
-  .ar-badge img { width: 30px; height: 30px; display: block; }
+  .ar-badge img { width: 100%; height: auto; display: block; }
   .ar-badge:active { transform: scale(.985); }
   .ar-badge:focus-visible { outline: 2px solid #e9a55a; outline-offset: 3px; }
   .hint {
@@ -186,10 +176,7 @@
       reveal="auto">
     </model-viewer>
   </div>
-  <a id="arBtn" class="ar-badge" rel="ar" href="/ar/pocket-341.usdz#allowsContentScaling=1">
-    <img src="/ar/ar-badge.svg" alt="" width="30" height="30">
-    <span>View in your room</span>
-  </a>
+  <a id="arBtn" class="ar-badge" rel="ar" href="/ar/pocket-341.usdz#allowsContentScaling=1"><img alt="View in your room" src="/ar/view-in-room.svg" width="320" height="54"></a>
   <p class="hint">Place it on the floor or a table. Walk around it, pinch to resize, and use the camera’s photo and video controls.</p>
   <p class="fine">On iPhone, open this page in Safari. Unofficial fan test. Not affiliated with Pocket Pad.</p>
 </main>
