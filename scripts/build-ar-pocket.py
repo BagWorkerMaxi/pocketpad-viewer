@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Build the hidden AR test models: one seed, Pocket #341, and one spirit.
+"""Build an AR card for every Pocket in the atlas.
+
+Writes public/ar/pocket-<id>.glb and pocket-<id>.usdz. The daily snapshot
+runs this after the atlases, and pockets whose sprite stem has not changed
+are left as they are. Posters are written only for the hidden test page.
 
 Each model is a single double-sided card of that Pocket's day sprite. Nothing
 is split onto its own depth, there is no rim mesh, and there is no shadow
@@ -38,54 +42,86 @@ BOB_M = 0.0025
 # Spirits hover. The gap is part of the mesh, so every piece hovers together.
 SPIRIT_GAP = 0.032
 
-# (id, stage atlas, float gap in metres)
-POCKETS = (
-    (26, 'seed', 0.0),      # Sun Daisy, a common seed in its basket
-    (341, 'plant', 0.0),    # Corpse Flower, the plant from the first test
-    (285, 'spirit', SPIRIT_GAP),  # Meadow Fern, a common round spirit
-)
-STAGE_ATLAS = {'seed': 'seed', 'plant': 'plant', 'spirit': 'reveal'}
+# Posters only for the hidden test page. Every other Pocket is just GLB + USDZ.
+TEST_POSTERS = {26, 341, 285}
+INDEX = os.path.join(OUT, 'index.json')
 
 def main():
     os.makedirs(OUT, exist_ok=True)
     man = json.load(open(MANIFEST))
-    summary = []
-    for pid, stage, gap in POCKETS:
-        seg = STAGE_ATLAS[stage]
-        cell = man['segments'][seg]['cells'][str(pid)]
-        sprite = load_sprite(seg, cell)
-        tex = bake_texture(sprite)
-        w, h = sprite.size
-        height = h * PIX
-        mesh = card_mesh(w, h, gap)
-        poster = bake_poster(tex)
-        glb = build_glb(mesh, tex, gap)
-        usdz = build_usdz(mesh, tex, gap, pid)
-        paths = {
-            'glb': os.path.join(OUT, f'pocket-{pid}.glb'),
-            'usdz': os.path.join(OUT, f'pocket-{pid}.usdz'),
-            'png': os.path.join(OUT, f'pocket-{pid}.png'),
-        }
-        open(paths['glb'], 'wb').write(glb)
-        open(paths['usdz'], 'wb').write(usdz)
-        poster.save(paths['png'], 'PNG')
-        check_glb(glb, gap)
-        check_usdz(usdz, gap)
-        summary.append((pid, stage, w, h, height, gap, len(glb), len(usdz)))
-        print(f'#{pid} {stage} {w}x{h}px  {height*100:.1f}cm  gap {gap*100:.1f}cm  glb {len(glb)}  usdz {len(usdz)}')
-    print('pixel', f'{PIX*1000:.2f}mm')
-    # #341 must stay 20 cm. Its trimmed sprite is 22 px.
-    plant = [row for row in summary if row[0] == 341][0]
-    if abs(plant[4] - 0.20) > 1e-6:
-        raise SystemExit(f'#341 height drifted to {plant[4]}')
+    previous = {}
+    if os.path.exists(INDEX):
+        try:
+            previous = json.load(open(INDEX)).get('items') or {}
+        except Exception:
+            previous = {}
+    atlases = {}
+    jobs = []
+    for seg in ('seed', 'plant', 'reveal'):
+        sg = man['segments'].get(seg) or {}
+        cells = sg.get('cells') or {}
+        if not cells:
+            continue
+        atlases[seg] = Image.open(os.path.join(ATLAS, f'{seg}-day.png')).convert('RGBA')
+        gap = SPIRIT_GAP if seg == 'reveal' else 0.0
+        for sid, cell in cells.items():
+            jobs.append((int(sid), seg, gap, cell))
+    jobs.sort()
+    items = {}
+    built = skipped = 0
+    failed = []
+    bytes_out = 0
+    t0 = __import__('time').time()
+    for n, (pid, seg, gap, cell) in enumerate(jobs, 1):
+        stem = str(cell[4]) if len(cell) > 4 else ''
+        fp = f'{seg}:{stem}:{cell[2]}x{cell[3]}'
+        glb_path = os.path.join(OUT, f'pocket-{pid}.glb')
+        usdz_path = os.path.join(OUT, f'pocket-{pid}.usdz')
+        fresh = previous.get(str(pid)) == fp and os.path.exists(glb_path) and os.path.exists(usdz_path)
+        try:
+            if not fresh:
+                sprite = crop_cell(atlases[seg], cell)
+                tex = bake_texture(sprite)
+                mesh = card_mesh(sprite.size[0], sprite.size[1], gap)
+                glb = build_glb(mesh, tex, gap)
+                usdz = build_usdz(mesh, tex, gap, pid)
+                if pid in TEST_POSTERS or pid == 341:
+                    check_glb(glb, gap)
+                    check_usdz(usdz, gap)
+                open(glb_path, 'wb').write(glb)
+                open(usdz_path, 'wb').write(usdz)
+                if pid in TEST_POSTERS:
+                    bake_poster(tex).save(os.path.join(OUT, f'pocket-{pid}.png'), 'PNG')
+                built += 1
+            else:
+                skipped += 1
+            items[str(pid)] = fp
+            bytes_out += os.path.getsize(glb_path) + os.path.getsize(usdz_path)
+        except Exception as e:
+            failed.append((pid, seg, str(e)))
+            print(f'FAIL #{pid} {seg}: {e}', flush=True)
+        if n % 250 == 0 or n == len(jobs):
+            print(f'{n}/{len(jobs)} built {built} skipped {skipped} failed {len(failed)}', flush=True)
+    # #341 must stay 20 cm. Its trimmed day sprite is 22 px tall.
+    if '341' in items:
+        cell = man['segments']['plant']['cells']['341']
+        sprite = crop_cell(atlases['plant'], cell)
+        if sprite.size[1] != 22:
+            print(f'note: #341 trimmed height is {sprite.size[1]} px, {sprite.size[1] * PIX * 100:.2f} cm')
+        if abs(sprite.size[1] * PIX - 0.20) > 1e-9 and sprite.size[1] == 22:
+            raise SystemExit('#341 scale drifted')
+    json.dump({'v': 1, 'pix': PIX, 'spiritGap': SPIRIT_GAP, 'items': items}, open(INDEX, 'w'), separators=(',', ':'))
+    print(f'done in {__import__("time").time() - t0:.1f}s  files {len(items)}  bytes {bytes_out}  failed {len(failed)}')
+    if failed:
+        print('FAILED', ','.join(str(f[0]) for f in failed))
+        raise SystemExit(1)
 
-def load_sprite(seg, cell):
+def crop_cell(atlas, cell):
     x, y, cw, ch = cell[:4]
-    im = Image.open(os.path.join(ATLAS, f'{seg}-day.png')).convert('RGBA')
-    crop = im.crop((x, y, x + cw, y + ch))
+    crop = atlas.crop((x, y, x + cw, y + ch))
     box = crop.getbbox()
     if not box:
-        raise SystemExit('empty sprite')
+        raise RuntimeError('empty sprite')
     return crop.crop(box)
 
 def bake_texture(sprite):

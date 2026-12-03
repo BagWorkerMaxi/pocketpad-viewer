@@ -500,17 +500,37 @@ function renderDetail(p, meta, chainOwner, shares, loaded) {
     state = `<div class="box"><h3>State</h3><div class="kv"><div><span>Stage</span><b>Seed, not planted</b></div>${p.h != null ? `<div><span>Health</span><b>${p.h}%</b></div>` : ''}</div>
       ${meta?.description ? `<p class="note">${esc(meta.description)}</p>` : ''}</div>`;
   }
-  $('#dBody').innerHTML = `
+  const html = `
     <div class="dhead"><p class="eyebrow">${stage}${p.kind ? ' · ' + esc(p.kind) : ''}</p><h2 id="dTitle">Pocket #${p.i}</h2>
       <div class="chips">${p.rarity ? `<span class="pill r" style="--c:${rcol}">${esc(p.rarity)} plant</span>` : ''}${p.l ? '<span class="pill">For sale</span>' : ''}</div></div>
     <div class="dart"><img id="dImg" alt="Pocket #${p.i} art" src="${imgUrl(p, night)}">
       <div class="dn"><button data-dn="day" aria-pressed="${!night}">Day</button><button data-dn="night" aria-pressed="${night}">Night</button></div></div>
+    ${arLink(p)}
     ${p.l ? `<div class="box"><h3>Listed for sale</h3><div class="bigprice"><b>${eth(p.l.p)} ETH</b><a class="btn" href="${MARKET}/${p.i}" target="_blank" rel="noopener">View on market ↗</a></div>${p.l.at ? `<p class="note">Listed ${ago(Date.parse(p.l.at))}</p>` : ''}</div>` : ''}
     ${state}
     ${owner ? `<div class="box"><h3>Owner</h3><div class="owner"><a href="${EXPLORER}/address/${owner}" target="_blank" rel="noopener"><code>${short(owner)}</code></a>${chainOwner ? '<span class="verified">✓ read on-chain just now</span>' : loaded ? '' : '<span class="note" style="margin:0">checking chain…</span>'}</div></div>` : ''}
     <div class="box"><h3>Traits</h3><div class="traits">${traitsHTML || '<div class="skel"></div>'}</div></div>
     <div class="links"><a class="btn" href="#/wrapped/${p.i}">Wrapped</a><a class="btn" href="#/meme/${p.i}">Make a meme</a><a class="btn" href="#/play/${p.i}">Play as #${p.i}</a><a class="btn" href="#/world/${p.i}">Roam in 3D</a><a class="btn ghost" href="${MARKET}/${p.i}" target="_blank" rel="noopener">Open on pocketpad.io ↗</a><a class="btn ghost" href="${EXPLORER}/token/${CONTRACT}/instance/${p.i}" target="_blank" rel="noopener">Explorer ↗</a></div>`;
+  $('#dBody').innerHTML = html;
+  const ar = $('#dBody .ar-room');
+  if (ar) wireAr(ar, p);
   updateCountdown();
+}
+// Phones open the room. Desktop keeps the drawer as it was: there is no camera to place it in.
+const AR_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const AR_ANDROID = /Android/i.test(navigator.userAgent) && !AR_IOS;
+function arLink(p) {
+  return `<a class="btn ar-room" hidden rel="ar" href="/ar/pocket-${p.i}.usdz#allowsContentScaling=1">View in your room</a>`;
+}
+function wireAr(el, p) {
+  if (!AR_IOS && !AR_ANDROID) return;
+  if (AR_ANDROID) {
+    el.removeAttribute('rel');
+    const glb = new URL(`/ar/pocket-${p.i}.glb`, location.href).href;
+    const back = location.href.split('#')[0];
+    el.href = `intent://arvr.google.com/scene-viewer/1.2?mode=ar_preferred&disable_occlusion=true&title=${encodeURIComponent('Pocket ' + p.i)}&file=${encodeURIComponent(glb)}#Intent;scheme=https;package=com.google.android.googlequicksearchbox;action=android.intent.action.VIEW;S.browser_fallback_url=${encodeURIComponent(back)};end;`;
+  }
+  el.hidden = false;
 }
 function updateCountdown() {
   const cd = $('#cd'); if (!cd || !cd.dataset.dies) return;
