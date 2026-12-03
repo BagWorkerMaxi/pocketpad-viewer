@@ -187,6 +187,9 @@ body[data-view=heaven] .dart{border-radius:50% 50% 22px 22px;box-shadow:0 0 0 3p
 .verified{font-size:11.5px;color:#4aa45a;font-weight:600}
 .note{font-size:12px;color:var(--muted);line-height:1.5;margin:8px 0 0}
 .links{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
+.ar-room{display:block;width:100%;margin:12px 0 2px;padding:0;background:transparent;border:0;box-shadow:none}
+.ar-room img{display:block;width:100%;height:auto}
+.ar-room[hidden]{display:none !important}
 .skel{height:14px;border-radius:6px;background:linear-gradient(90deg,var(--chip),var(--chipline),var(--chip));background-size:200% 100%;animation:sk 1.2s infinite}
 @keyframes sk{to{background-position:-200% 0}}
 

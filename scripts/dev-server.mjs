@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 const root = new URL('../public/', import.meta.url).pathname;
-const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json' };
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.glb': 'model/gltf-binary', '.usdz': 'model/vnd.usdz+zip' };
 const cache = new Map();
 createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -17,6 +17,11 @@ createServer(async (req, res) => {
       if (!fn) { res.writeHead(405); res.end(); return; }
       const r = await fn(new Request(url, { method: 'GET', headers: { ...req.headers, 'x-forwarded-for': req.headers['x-forwarded-for'] || req.socket.remoteAddress } }));
       res.writeHead(r.status, Object.fromEntries(r.headers)); res.end(Buffer.from(await r.arrayBuffer())); return;
+    }
+    const model = url.pathname.match(/^\/ar\/pocket-(\d+)\.(usdz|glb)$/);
+    if (model) {
+      url.pathname = model[2] === 'usdz' ? '/api/usdz' : '/api/glb';
+      url.searchParams.set('id', model[1]);
     }
     if (url.pathname.startsWith('/api/')) {
       const name = url.pathname.slice(5).replace(/[^a-z]/g, '');

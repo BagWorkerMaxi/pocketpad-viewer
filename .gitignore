@@ -1,4 +1,7 @@
 node_modules
+# Built per Pocket for local checks. The deploy ships packs/ar-usdz.zip and packs/ar-glb.zip.
+public/ar/pocket-*.usdz
+public/ar/pocket-*.glb
 /recon
 /screenshots
 /data

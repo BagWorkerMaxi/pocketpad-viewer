@@ -2,9 +2,17 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "outputDirectory": "public",
   "functions": {
-    "api/*.js": {
+    "api/{img,live,og-world,pocket,scores,share,state}.js": {
       "maxDuration": 60,
       "includeFiles": "lib/**"
+    },
+    "api/usd*.js": {
+      "maxDuration": 60,
+      "includeFiles": "packs/ar-usdz-*.zip"
+    },
+    "api/gl*.js": {
+      "maxDuration": 60,
+      "includeFiles": "packs/ar-glb-*.zip"
     }
   },
   "headers": [
@@ -79,9 +87,55 @@
           "value": "public, max-age=0, must-revalidate"
         }
       ]
+    },
+    {
+      "source": "/ar/(.*\\.usdz)",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "model/vnd.usdz+zip"
+        },
+        {
+          "key": "Content-Disposition",
+          "value": "inline"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=86400"
+        }
+      ]
+    },
+    {
+      "source": "/ar/(.*\\.glb)",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "model/gltf-binary"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=86400"
+        }
+      ]
     }
   ],
   "rewrites": [
+    {
+      "source": "/ar/pocket-:id(\\d+).usdz",
+      "destination": "/api/usdz?id=:id"
+    },
+    {
+      "source": "/ar/pocket-:id(\\d+).glb",
+      "destination": "/api/glb?id=:id"
+    },
     {
       "source": "/w/world/:wid",
       "destination": "/api/share?world=:wid"
