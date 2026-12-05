@@ -1,7 +1,21 @@
 # Pocket Almanac (unofficial)
 
-Live viewer for all 2,500 Pocket Pad "Pockets" (Robinhood Chain, chainId 4663, contract `0x3a98de41a0df554f6b69ca1b5a1ad93a745ab1f2`).
+A free, live field guide to all 2,500 Pocket Pad "Pockets" on Robinhood Chain.
+
+**Live:** https://pocket-viewer.vercel.app
+
 Not affiliated with Pocket Pad. No wallet connect, no sign-in.
+
+## Features
+- **Almanac**: every Pocket with live stage (seed, plant, spirit), owner, rarity, traits and market listings. Search by number or wallet, filter and sort. Data refreshes every day, and live owners and plant state update while the page is open.
+- **Pocket World** (`#/world`): a 3D garden of all 2,500 Pockets laid out by owner. Roam as your Pocket, see thirsty plants, take a tour, view the garden map, and take framed share photos (post or story size). The sky follows your local time. See `WORLD.md`.
+- **Pocket AR**: on a phone, open any Pocket and tap **View AR** to drop it anywhere (desk, bed, park, street) and pinch to make it tiny or huge. Works on iPhone (AR Quick Look) and Android.
+- **Pocket Wrapped** (`#/wrapped`): swipeable story cards for any Pocket, plus Wallet Wrapped for a whole wallet.
+- **Meme Maker** (`#/meme`): 15 drawn scenes and real-data captions for any Pocket, exported as PNG.
+- **Pocket Run** (`#/play`): a mini-game with all-time Seeds, Plants and Spirits leaderboards.
+- **Share cards**: links to a Pocket or a World view get their own preview image.
+
+Contract `0x3a98de41a0df554f6b69ca1b5a1ad93a745ab1f2` (chainId 4663).
 
 ## How data flows
 - `public/data/snapshot.json`: built-in snapshot (all 2,500 per-token states + metadata traits + on-chain `ownerOf`), so the page renders instantly.
@@ -21,6 +35,11 @@ Pocket Pad's image host allows ~240 requests/min per visitor, so the tile worlds
 pre-built atlases (`public/atlas/{seed,plant,reveal}-{day,night}.png` + `manifest.json`), built by
 `scripts/atlas.py` (needs Pillow; caches immutable sprites in `data/sprites/`). Any Pocket whose live
 image changed since the atlas was built is fetched individually, throttled to ~150/min.
+
+## Pocket AR
+Each Pocket has a USDZ (iPhone) and GLB (Android) model built from the snapshot. They ship as split packs
+(`packs/ar-usdz-*.zip`, `packs/ar-glb-*.zip`) and are served by `api/usdz.js` and `api/glb.js` through
+rewrites from `/ar/pocket-<id>.usdz` and `.glb`. The daily refresh rebuilds and redeploys them.
 
 ## Commands
 ```
