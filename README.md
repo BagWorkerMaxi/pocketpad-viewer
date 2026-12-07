@@ -13,6 +13,7 @@ Not affiliated with Pocket Pad. No wallet connect, no sign-in.
 - **Pocket Wrapped** (`#/wrapped`): swipeable story cards for any Pocket, plus Wallet Wrapped for a whole wallet.
 - **Meme Maker** (`#/meme`): 15 drawn scenes and real-data captions for any Pocket, exported as PNG.
 - **Pocket Run** (`#/play`): a mini-game with all-time Seeds, Plants and Spirits leaderboards.
+- **Profile banners** (`#/banner`): type a Pocket number and download an X header (1500×500) and a profile picture (400×400), drawn in the browser from the Pocket's art, stage and traits, with three backgrounds (Ink, Paper, Dusk). Free, no sign-in.
 - **Share cards**: links to a Pocket or a World view get their own preview image.
 
 Contract `0x3a98de41a0df554f6b69ca1b5a1ad93a745ab1f2` (chainId 4663).
