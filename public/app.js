@@ -398,10 +398,10 @@ function setBanner(on, id) {
   document.body.dataset.view = 'soil';
   $('#title').textContent = 'Profile banners';
   $('#eyebrow').textContent = 'Preview';
-  $('#tagline').textContent = 'A header and a profile picture for any Pocket, drawn from its live art and watering clock. Free, no sign-in.';
+  $('#tagline').textContent = 'A header and a profile picture for any Pocket, drawn from its live art. Free, no sign-in.';
   document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', 'false'));
   document.querySelector('meta[name=theme-color]').content = '#1a110b';
-  import('./banner.js?v=20261208a').then((m) => { bannerMod = m; if (!bannerOn) return; m.openBanner({ byId: () => S.byId, traitNames: () => S.traitNames, atlas: () => ATLAS, decorate, night: () => S.night, refresh: refreshOne, ready: () => stateP }, id); })
+  import('./banner.js?v=20261208b').then((m) => { bannerMod = m; if (!bannerOn) return; m.openBanner({ byId: () => S.byId, traitNames: () => S.traitNames, atlas: () => ATLAS, decorate, night: () => S.night, refresh: refreshOne, ready: () => stateP }, id); })
     .catch(() => { if (el) el.innerHTML = '<p class="bn-err">Could not load profile banners. <a href="#/soil">Back to the almanac</a></p>'; });
 }
 

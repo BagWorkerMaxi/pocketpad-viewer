@@ -10,7 +10,7 @@ BASE = sys.argv[1] if len(sys.argv) > 1 else 'http://127.0.0.1:8840'
 OUT = Path('/workspace/wrapped-samples/banners')
 OUT.mkdir(parents=True, exist_ok=True)
 # seed, thirsty plant (snapshot), a plant, a spirit
-POCKETS = [1, 104, 2208, 1735]
+POCKETS = [1, 2208, 171, 1735]  # seed, plant, thirsty plant, spirit
 
 
 async def boot(page, hash_path, wait_world=False):
@@ -58,10 +58,8 @@ async def main():
         ok('banner route loads #1735', True, errs=errs[:3])
         ok('no console errors on first banner', not errs, errs=errs[:3])
 
-        # Prefer a currently thirsty plant from live state when the almanac has it.
-        thirsty = await page.evaluate("() => window.__bannerFind && window.__bannerFind('thirsty')")
-        ids = list(dict.fromkeys(([thirsty] if thirsty else []) + POCKETS))
-        print('pockets', ids, 'thirsty', thirsty)
+        ids = list(POCKETS)
+        print('pockets', ids)
         for pid in ids:
             await page.evaluate(f"() => location.hash = '#/banner/{pid}'")
             await wait_banner(page, pid)
@@ -85,6 +83,12 @@ async def main():
             uniq = len({(r[0]//8, r[1]//8, r[2]//8) for r in crop[::20]})
             ok(f'#{pid} exact PNG sizes', size_ok and disk_ok, header=ih.size, pfp=ip.size, title=data.get('title'), stage=data.get('stage'), uniq=uniq)
             ok(f'#{pid} has painted art', uniq >= 12, uniq=uniq, title=data.get('title'))
+            # No watering clock / countdown / thirsty wording anywhere in the banners (header, pfp, page notes).
+            import re
+            clock = re.compile(r"\b\d+\s*h\s*\d+\s*m\b|time left|thirsty|clock|countdown|watering", re.I)
+            page_txt = await page.evaluate("() => (document.querySelector('#banner')||{}).innerText + ' ' + (document.querySelector('.hero')||{}).innerText")
+            hits = clock.findall((data.get('meta') or '') + ' ' + json.dumps(data.get('stage') or {}) + ' ' + page_txt)
+            ok(f'#{pid} no watering time text', not hits, meta=data.get('meta'), hits=hits[:4])
 
         # style switch
         await page.click('.bn-styles [data-style="paper"]')

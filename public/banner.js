@@ -1,9 +1,8 @@
 // Pocket profile banners (preview): a 1500×500 X header and a 400×400 profile picture,
 // drawn on canvas from the Pocket's live atlas art and state. No wallet, no paid APIs.
-import { pocket, lin, rad, stars, drop, FONTS, RHEX, fmtLeft } from './meme-draw.js';
+import { pocket, lin, rad, stars, FONTS, RHEX } from './meme-draw.js';
 
 const HW = 1500, HH = 500, PW = 400, PH = 400;
-const DAY = 864e5, CLOCK = 3 * DAY;
 const IMG = 'https://api.pocketpad.io/img/pocket';
 const SIDE = 140; // keep type clear of mobile side crop
 const AVATAR = { cx: 210, cy: 500, r: 188 }; // X's profile photo overlap (bottom-left)
@@ -38,18 +37,14 @@ const attr = (p, names, name) => {
 
 let A = null, root = null, styleKey = 'ink', currentId = null, night = false, dirty = 0;
 
-function stageOf(p, now = Date.now()) {
+// Stage only. Banners leave out the watering clock and any thirsty countdown.
+function stageOf(p) {
   if (p.seg === 'reveal') {
-    const rank = p.rk != null ? `Rank ${Number(p.rk).toLocaleString('en-US')}` : 'Spirit';
-    return { k: 'spirit', label: 'Spirit', line: rank, left: null };
+    const rank = p.rk != null ? `Rank ${Number(p.rk).toLocaleString('en-US')}` : '';
+    return { k: 'spirit', label: 'Spirit', line: rank };
   }
-  if (p.seg === 'seed') return { k: 'seed', label: 'Seed', line: 'In the soil', left: null };
-  const left = p.diesAt != null ? p.diesAt - now : null;
-  if (left == null) return { k: 'plant', label: 'Plant', line: 'In the garden', left: null };
-  if (left <= 0) return { k: 'withered', label: 'Plant', line: 'Past its clock', left };
-  if (left < DAY) return { k: 'wilting', label: 'Plant', line: `Thirsty · ${fmtLeft(left)} left`, left };
-  if (left < 2 * DAY) return { k: 'fading', label: 'Plant', line: `${fmtLeft(left)} left`, left };
-  return { k: 'healthy', label: 'Plant', line: `${fmtLeft(left)} left`, left };
+  if (p.seg === 'seed') return { k: 'seed', label: 'Seed', line: 'In the soil' };
+  return { k: 'plant', label: 'Plant', line: 'In the garden' };
 }
 
 function info(id) {
@@ -130,7 +125,7 @@ function drawHeader(x, I, st) {
     pocket(x, I, artX, artBase, artH, { shadow: true, shadowCol: 'rgba(0,0,0,.28)', maxW: 620 });
   }
 
-  const left = SIDE, top = 70, textW = 720;
+  const left = SIDE, top = 96, textW = 720; // nudged down: one line less once the clock is gone
   x.fillStyle = st.faint;
   x.font = font('sans', 600, 22);
   x.letterSpacing = '0.14em';
@@ -151,13 +146,14 @@ function drawHeader(x, I, st) {
   while (size > 40 && x.measureText(title).width > textW) { size -= 2; x.font = font('serif', 600, size); }
   x.fillText(title, left, nameY);
 
-  const thirsty = I.st.k === 'wilting' || I.st.k === 'withered';
   const meta = [I.st.label, I.st.line, ...I.traits].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i);
-  x.font = font('sans', 500, 26);
-  x.fillStyle = thirsty ? st.accent : st.muted;
-  const metaX = thirsty ? left + 36 : left;
-  if (thirsty) drop(x, left + 14, nameY + 44, 14, '#7fd4ff');
-  x.fillText(meta.join('  ·  '), metaX, nameY + 52);
+  x.font = font('sans', 500, 30);
+  x.fillStyle = st.muted;
+  const metaText = meta.join('  ·  ');
+  let mSize = 30;
+  x.font = font('sans', 500, mSize);
+  while (mSize > 18 && x.measureText(metaText).width > textW) { mSize -= 1; x.font = font('sans', 500, mSize); }
+  x.fillText(metaText, left, nameY + 58);
 
   if (I.rarity && RHEX[I.rarity]) {
     x.fillStyle = RHEX[I.rarity];
@@ -239,6 +235,7 @@ async function render() {
   bindDownloads(I);
   window.__bannerExport = () => ({
     id: I.id, style: styleKey, title: I.title, stage: I.st, traits: I.traits,
+    meta: [I.st.label, I.st.line, ...I.traits].filter(Boolean).filter((v, i, q) => q.indexOf(v) === i).join('  ·  '),
     header: { w: headerCv.c.width, h: headerCv.c.height, url: headerCv.c.toDataURL('image/png') },
     pfp: { w: pfpCv.c.width, h: pfpCv.c.height, url: pfpCv.c.toDataURL('image/png') },
   });
@@ -279,7 +276,7 @@ function paintShell() {
         </div>
       </div>
       <p class="bn-err" role="status"></p>
-      <p class="bn-note">These images are drawn in your browser from this Pocket’s current art and watering clock. X keeps the file you upload and will not update it if the Pocket changes stage — download again when you want the latest.</p>
+      <p class="bn-note">These images are drawn in your browser from this Pocket’s current art and stage. X keeps the file you upload and will not update it if the Pocket changes stage — download again when you want the latest.</p>
       <div class="bn-stage">
         <div class="bn-block">
           <h2>Header · 1500×500</h2>
@@ -336,24 +333,6 @@ export function openBanner(app, id) {
     if (currentId) await render();
   };
   start();
-  window.__bannerFind = (want) => {
-    const now = Date.now();
-    let wilt = null, dead = null, plant = null, seed = null, spirit = null;
-    for (const p of A.byId().values()) {
-      const st = stageOf(p, now);
-      if (!wilt && st.k === 'wilting') wilt = p.i;
-      if (!dead && st.k === 'withered') dead = p.i;
-      if (!plant && (st.k === 'healthy' || st.k === 'fading')) plant = p.i;
-      if (!seed && st.k === 'seed') seed = p.i;
-      if (!spirit && st.k === 'spirit') spirit = p.i;
-    }
-    if (want === 'thirsty') return wilt || dead;
-    if (want === 'withered') return dead;
-    if (want === 'plant') return plant;
-    if (want === 'seed') return seed;
-    if (want === 'spirit') return spirit;
-    return { wilt, dead, plant, seed, spirit };
-  };
 }
 
 export function closeBanner() {
@@ -364,5 +343,4 @@ export function closeBanner() {
   }
   currentId = null;
   window.__bannerExport = null;
-  window.__bannerFind = null;
 }
