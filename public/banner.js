@@ -125,26 +125,25 @@ function drawHeader(x, I, st) {
     pocket(x, I, artX, artBase, artH, { shadow: true, shadowCol: 'rgba(0,0,0,.28)', maxW: 620 });
   }
 
-  const left = SIDE, top = 96, textW = 720; // nudged down: one line less once the clock is gone
-  x.fillStyle = st.faint;
-  x.font = font('sans', 600, 22);
-  x.letterSpacing = '0.14em';
-  x.fillText('POCKET ALMANAC', left, top);
-  x.letterSpacing = '0';
-
+  // No site name, URL or credit is drawn on the exported images.
+  const left = SIDE, top = 116, textW = 720;
   x.fillStyle = st.muted;
   x.font = font('sans', 600, 28);
-  x.fillText('#' + I.id, left, top + 64);
+  const idText = '#' + I.id;
+  x.fillText(idText, left, top);
+  drawnText.push(idText);
+  const idW = x.measureText(idText).width;
 
   x.fillStyle = st.ink;
   x.font = font('serif', 600, I.title.length > 18 ? 64 : 76);
-  const nameY = top + 150;
+  const nameY = top + 92;
   // Shrink the title if it would collide with the art.
   let title = I.title;
   let size = I.title.length > 18 ? 64 : 76;
   x.font = font('serif', 600, size);
   while (size > 40 && x.measureText(title).width > textW) { size -= 2; x.font = font('serif', 600, size); }
   x.fillText(title, left, nameY);
+  drawnText.push(title);
 
   const meta = [I.st.label, I.st.line, ...I.traits].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i);
   x.font = font('sans', 500, 30);
@@ -154,10 +153,12 @@ function drawHeader(x, I, st) {
   x.font = font('sans', 500, mSize);
   while (mSize > 18 && x.measureText(metaText).width > textW) { mSize -= 1; x.font = font('sans', 500, mSize); }
   x.fillText(metaText, left, nameY + 58);
+  drawnText.push(metaText);
 
   if (I.rarity && RHEX[I.rarity]) {
     x.fillStyle = RHEX[I.rarity];
-    x.beginPath(); x.arc(left + 8, top + 56, 6, 0, 7); x.fill();
+    // Sits after the Pocket number, never on top of the '#'.
+    x.beginPath(); x.arc(left + idW + 20, top - 9, 7, 0, 7); x.fill();
   }
 
   x.restore();
@@ -179,6 +180,7 @@ function drawPfp(x, I, st) {
   x.font = font('sans', 600, 22);
   x.textAlign = 'center';
   x.fillText('#' + I.id, 200, 362);
+  drawnText.push('#' + I.id);
   x.restore();
 }
 
@@ -200,6 +202,7 @@ function canvas(w, h) {
 }
 
 let headerCv = null, pfpCv = null;
+let drawnText = [];
 
 async function render() {
   if (!root || !currentId) return;
@@ -222,6 +225,7 @@ async function render() {
   const st = STYLES[styleKey] || STYLES.ink;
   if (!headerCv) headerCv = canvas(HW, HH);
   if (!pfpCv) pfpCv = canvas(PW, PH);
+  drawnText = [];
   drawHeader(headerCv.x, I, st);
   drawPfp(pfpCv.x, I, st);
 
@@ -236,6 +240,7 @@ async function render() {
   window.__bannerExport = () => ({
     id: I.id, style: styleKey, title: I.title, stage: I.st, traits: I.traits,
     meta: [I.st.label, I.st.line, ...I.traits].filter(Boolean).filter((v, i, q) => q.indexOf(v) === i).join('  ·  '),
+    drawn: [...drawnText],
     header: { w: headerCv.c.width, h: headerCv.c.height, url: headerCv.c.toDataURL('image/png') },
     pfp: { w: pfpCv.c.width, h: pfpCv.c.height, url: pfpCv.c.toDataURL('image/png') },
   });

@@ -89,6 +89,10 @@ async def main():
             page_txt = await page.evaluate("() => (document.querySelector('#banner')||{}).innerText + ' ' + (document.querySelector('.hero')||{}).innerText")
             hits = clock.findall((data.get('meta') or '') + ' ' + json.dumps(data.get('stage') or {}) + ' ' + page_txt)
             ok(f'#{pid} no watering time text', not hits, meta=data.get('meta'), hits=hits[:4])
+            mark = re.compile(r"almanac|pocket[ -]?pad|pocket[ -]?viewer|vercel|https?:|www\.|\.app\b|\.io\b|watermark", re.I)
+            drawn = data.get('drawn') or []
+            mhits = [d for d in drawn if mark.search(d)]
+            ok(f'#{pid} no site name / URL watermark in exported images', bool(drawn) and not mhits, drawn=drawn, hits=mhits)
 
         # style switch
         await page.click('.bn-styles [data-style="paper"]')
