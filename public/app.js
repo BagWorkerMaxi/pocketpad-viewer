@@ -380,6 +380,31 @@ function warmWorld() {
   } catch {}
   import('./world.js?v=20261202t').then((m) => { worldMod = m; }).catch(() => { worldWarm = false; });
 }
+let bannerOn = false, bannerMod = null;
+function setBanner(on, id) {
+  const el = $('#banner');
+  if (!on) {
+    if (!bannerOn) return;
+    bannerOn = false;
+    if (el) el.hidden = true;
+    document.body.classList.remove('bn-on');
+    bannerMod?.closeBanner?.();
+    return;
+  }
+  bannerOn = true;
+  if (el) el.hidden = false;
+  document.body.classList.add('bn-on');
+  closeDetail(true);
+  document.body.dataset.view = 'soil';
+  $('#title').textContent = 'Profile banners';
+  $('#eyebrow').textContent = 'Preview';
+  $('#tagline').textContent = 'A header and a profile picture for any Pocket, drawn from its live art and watering clock. Free, no sign-in.';
+  document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', 'false'));
+  document.querySelector('meta[name=theme-color]').content = '#1a110b';
+  import('./banner.js?v=20261208a').then((m) => { bannerMod = m; if (!bannerOn) return; m.openBanner({ byId: () => S.byId, traitNames: () => S.traitNames, atlas: () => ATLAS, decorate, night: () => S.night, refresh: refreshOne, ready: () => stateP }, id); })
+    .catch(() => { if (el) el.innerHTML = '<p class="bn-err">Could not load profile banners. <a href="#/soil">Back to the almanac</a></p>'; });
+}
+
 let walletReturn = ''; // the exact wallet card you left from, so closing a Pocket opened from a wallet lands back on that card
 function route(e) {
   const old = e && e.oldURL ? e.oldURL.slice(e.oldURL.indexOf('#')) : '';
@@ -389,6 +414,7 @@ function route(e) {
     if (wrappedOn) setWrapped(false);
     if (gameOn) setGame(false);
     if (memeOn) setMeme(false);
+    if (bannerOn) setBanner(false);
     if (!S.list.length || was) { document.body.dataset.view = S.view; setView(S.view); }
     closeDetail(true); wrappedBack = '';
     const a = (wdm[1] || '').toLowerCase();
@@ -407,6 +433,7 @@ function route(e) {
     const was = gameOn || memeOn;
     if (gameOn) { setGame(false); }
     if (memeOn) { setMeme(false); }
+    if (bannerOn) setBanner(false);
     if (!S.list.length || was) { document.body.dataset.view = S.view; setView(S.view); }
     closeDetail(true);
     if (wm[1]) { const id = 1 + Math.floor(Math.random() * 2500); history.replaceState(null, '', `#/wrapped/${id}`); setWrapped(true, { mode: 'pocket', id }); return; }
@@ -420,11 +447,23 @@ function route(e) {
   if (wrappedOn) setWrapped(false);
   if (worldOn) { setWorld(false); wrappedBack = ''; }
   const gm = location.hash.match(/^#\/?play(?:\/(\d+))?/);
-  if (gm) { if (memeOn) setMeme(false); setGame(true, gm[1] ? Number(gm[1]) : null); return; }
+  if (gm) { if (memeOn) setMeme(false); if (bannerOn) setBanner(false); setGame(true, gm[1] ? Number(gm[1]) : null); return; }
   if (gameOn) { setGame(false); if (!location.hash.match(/^#\/?meme/)) { document.body.dataset.view = S.view; setView(S.view); } }
   const mm = location.hash.match(/^#\/?meme(?:\/(\d+))?/);
-  if (mm) { setMeme(true, mm[1] ? Number(mm[1]) : null); return; }
+  if (mm) { if (bannerOn) setBanner(false); setMeme(true, mm[1] ? Number(mm[1]) : null); return; }
   if (memeOn) { setMeme(false); document.body.dataset.view = S.view; setView(S.view); }
+  const bm = location.hash.match(/^#\/?banner(?:\/(\d+))?/);
+  if (bm) {
+    if (worldOn) { setWorld(false); wrappedBack = ''; }
+    if (wrappedOn) setWrapped(false);
+    if (gameOn) setGame(false);
+    if (memeOn) setMeme(false);
+    if (!S.list.length) { document.body.dataset.view = S.view; setView(S.view); }
+    closeDetail(true);
+    setBanner(true, bm[1] ? Number(bm[1]) : null);
+    return;
+  }
+  if (bannerOn) { setBanner(false); document.body.dataset.view = S.view; setView(S.view); }
   const [, v, id] = (location.hash.match(/^#\/(\w+)(?:\/(\d+))?/) || []);
   const p = id ? S.byId.get(Number(id)) : null;
   const view = p ? ({ seed: 'soil', plant: 'garden', reveal: 'heaven' }[p.seg]) : (VIEWS[v] ? v : 'soil');
@@ -510,7 +549,7 @@ function renderDetail(p, meta, chainOwner, shares, loaded) {
     ${state}
     ${owner ? `<div class="box"><h3>Owner</h3><div class="owner"><a href="${EXPLORER}/address/${owner}" target="_blank" rel="noopener"><code>${short(owner)}</code></a>${chainOwner ? '<span class="verified">✓ read on-chain just now</span>' : loaded ? '' : '<span class="note" style="margin:0">checking chain…</span>'}</div></div>` : ''}
     <div class="box"><h3>Traits</h3><div class="traits">${traitsHTML || '<div class="skel"></div>'}</div></div>
-    <div class="links"><a class="btn" href="#/wrapped/${p.i}">Wrapped</a><a class="btn" href="#/meme/${p.i}">Make a meme</a><a class="btn" href="#/play/${p.i}">Play as #${p.i}</a><a class="btn" href="#/world/${p.i}">Roam in 3D</a><a class="btn ghost" href="${MARKET}/${p.i}" target="_blank" rel="noopener">Open on pocketpad.io ↗</a><a class="btn ghost" href="${EXPLORER}/token/${CONTRACT}/instance/${p.i}" target="_blank" rel="noopener">Explorer ↗</a></div>`;
+    <div class="links"><a class="btn" href="#/wrapped/${p.i}">Wrapped</a><a class="btn" href="#/meme/${p.i}">Make a meme</a><a class="btn" href="#/play/${p.i}">Play as #${p.i}</a><a class="btn" href="#/world/${p.i}">Roam in 3D</a><a class="btn" href="#/banner/${p.i}">Profile banners</a><a class="btn ghost" href="${MARKET}/${p.i}" target="_blank" rel="noopener">Open on pocketpad.io ↗</a><a class="btn ghost" href="${EXPLORER}/token/${CONTRACT}/instance/${p.i}" target="_blank" rel="noopener">Explorer ↗</a></div>`;
   $('#dBody').innerHTML = html;
   const ar = $('#dBody .ar-room');
   if (ar) wireAr(ar, p);
