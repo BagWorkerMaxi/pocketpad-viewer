@@ -305,7 +305,7 @@ function paintShell() {
           </div>
         </div>
       </div>
-      <p class="bn-foot">Preview of a free Almanac tool. Unofficial, not affiliated with Pocket Pad or X. <a href="#/soil">Back to the almanac</a></p>
+      <p class="bn-foot">A free Almanac tool. Unofficial, not affiliated with Pocket Pad or X. <a href="#/soil">Back to the almanac</a></p>
     </div>`;
   const form = $('.bn-go', root), input = $('input', form);
   form.addEventListener('submit', (e) => {

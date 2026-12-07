@@ -20,7 +20,7 @@ body.bn-on .hero .tagline{max-width:46rem}
 .bn-link-top:hover{border-color:var(--accent)}
 @media (max-width:640px){
   .bn-link-top{padding:7px 9px}
-  .bn-link-top span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+  .bn-link-top span{position:static}
   .bn-link-top small{position:static;width:auto;height:auto;clip:auto;opacity:1;font-size:10px}
 }
 
