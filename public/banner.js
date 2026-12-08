@@ -38,7 +38,7 @@ const attr = (p, names, name) => {
 
 let A = null, root = null, styleKey = 'ink', currentId = null, night = false, dirty = 0;
 let mode = 'pocket', walletAddr = null, walletBad = null;
-let showWalletInfo = false, showNames = false; // wallet-banner toggles, both off by default (pure art)
+let showWallet = false, showCount = false; // wallet-banner toggles "Wallet" and "Count", both off by default (pure art)
 
 const RAR = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'One of One'];
 const WALLET_MAX = 100;
@@ -328,24 +328,37 @@ function fitText(x, text, fam, weight, size, minSize, maxW) {
 }
 
 
-// Dense wallets: one slim line across the top (wallet, count, stage split, "+N more"), so the grid
-// below can span the full width between the side crops. Sits well above X's profile-photo circle.
-function drawWalletTopBand(x, Wd, st) {
-  const y = 92;
+// Slim top text line for the "Wallet" / "Count" toggles: [shortened wallet] [N Pockets] [stage split],
+// left-aligned inside the safe area, well above X's profile-photo circle. Only the toggled parts appear.
+const TOP_BASE = 64;      // baseline of the top line
+const TOP_ART_TOP = 90;  // art starts below the top line
+function drawWalletTopLine(x, Wd, st) {
+  const y = TOP_BASE;
   x.textAlign = 'left';
-  let cx = SIDE;
-  x.fillStyle = st.muted; x.font = font('sans', 600, 28);
-  x.fillText(Wd.short, cx, y); drawnText.push(Wd.short);
-  cx += x.measureText(Wd.short).width + 34;
-  x.fillStyle = st.ink;
-  const head = plural(Wd.total, 'Pocket');
-  x.font = font('serif', 600, 60);
-  x.fillText(head, cx, y + 4); drawnText.push(head);
-  cx += x.measureText(head).width + 30;
-  x.fillStyle = st.muted; x.font = font('sans', 500, 26);
-  const meta = countsLine(Wd.counts);
-  if (meta) { x.fillText(meta, cx, y); drawnText.push(meta); cx += x.measureText(meta).width + 30; }
+  let cx = SAFE_L, first = true;
+  const gap = () => { if (!first) cx += 30; first = false; };
+  if (showWallet) {
+    gap();
+    x.fillStyle = st.muted; x.font = font('sans', 600, 28);
+    x.fillText(Wd.short, cx, y); drawnText.push(Wd.short);
+    cx += x.measureText(Wd.short).width;
+  }
+  if (showCount) {
+    gap();
+    const head = plural(Wd.total, 'Pocket');
+    x.fillStyle = st.ink; x.font = font('serif', 600, 60);
+    x.fillText(head, cx, y + 4); drawnText.push(head);
+    cx += x.measureText(head).width;
+    const meta = countsLine(Wd.counts);
+    if (meta) {
+      cx += 30;
+      x.fillStyle = st.muted; x.font = font('sans', 500, 26);
+      x.fillText(meta, cx, y); drawnText.push(meta);
+      cx += x.measureText(meta).width;
+    }
+  }
   if (Wd.more > 0) {
+    cx += 30;
     const label = `+${Wd.more.toLocaleString('en-US')} more`;
     x.font = font('sans', 700, 22);
     const tw = x.measureText(label).width, pw = tw + 32, ph = 40, py = y - 30;
@@ -355,7 +368,7 @@ function drawWalletTopBand(x, Wd, st) {
     cx += pw + 14;
     x.font = font('sans', 500, 20); x.fillStyle = st.faint;
     const sub = `Showing the best ${Wd.shown.length}`;
-    if (cx + x.measureText(sub).width <= HW - SIDE) { x.fillText(sub, cx, y - 2); drawnText.push(sub); }
+    if (cx + x.measureText(sub).width <= SAFE_R) { x.fillText(sub, cx, y - 2); drawnText.push(sub); }
   }
 }
 
@@ -367,31 +380,12 @@ function drawWalletHeader(x, Wd, st) {
   const n = Wd.shown.length;
   lastGrid = null;
   tileRects = [];
-  const dense = n > DENSE_FROM;
-  const info = showWalletInfo; // shortened wallet, "N Pockets", stage split
+  const textOn = showWallet || showCount;
 
-  // ---- wallet info text (toggle "Wallet & count") ----
-  if (info) {
-    if (dense) {
-      drawWalletTopBand(x, Wd, st);
-    } else {
-      // Left text column, as before the text was removed.
-      const left = SIDE, top = 112;
-      x.textAlign = 'left';
-      x.fillStyle = st.muted; x.font = font('sans', 600, 28);
-      x.fillText(Wd.short, left, top); drawnText.push(Wd.short);
-      x.fillStyle = st.ink;
-      const head = plural(Wd.total, 'Pocket');
-      x.font = font('serif', 600, 76);
-      x.fillText(head, left, top + 92); drawnText.push(head);
-      const meta = countsLine(Wd.counts);
-      x.fillStyle = st.muted;
-      const mt = fitText(x, meta, 'sans', 500, 28, 18, 470);
-      x.fillText(mt, left, top + 150); drawnText.push(mt);
-    }
-  }
+  // ---- slim top text line (toggles "Wallet" and "Count") ----
+  if (textOn) drawWalletTopLine(x, Wd, st);
   // "+N more" for wallets above the cap stays in every combination, top-right.
-  if (Wd.more > 0 && !(info && dense)) {
+  if (Wd.more > 0 && !textOn) {
     const label = `+${Wd.more.toLocaleString('en-US')} more`;
     x.font = font('sans', 700, 24);
     const tw = x.measureText(label).width, pw = tw + 36, ph = 44, px = SAFE_R - pw, py = 22;
@@ -401,16 +395,13 @@ function drawWalletHeader(x, Wd, st) {
   }
 
   if (n <= 6) {
-    drawFew(x, Wd, st, info);
+    drawFew(x, Wd, st, textOn);
   } else {
-    // Grid of sprites on soft tiles. With wallet info on, keep the earlier art areas (right of the left
-    // text column for 7-30, under the top band for dense); with it off, the whole safe area.
-    let ax0, ax1, ay0, ay1;
-    if (info && !dense) { ax0 = 600; ax1 = 1360; ay0 = 40; ay1 = 460; }
-    else if (info && dense) { ax0 = SAFE_L; ax1 = SAFE_R; ay0 = 124; ay1 = 488; }
-    else { ax0 = SAFE_L; ax1 = SAFE_R; ay0 = Wd.more > 0 ? 80 : GRID_TOP; ay1 = GRID_BOTTOM; }
+    // Grid of sprites on soft tiles across the whole safe width; under the top line when text is on.
+    const ax0 = SAFE_L, ax1 = SAFE_R;
+    const ay0 = textOn ? TOP_ART_TOP : (Wd.more > 0 ? 80 : GRID_TOP), ay1 = GRID_BOTTOM;
     const slots = safeGrid(n, ax0, ay0, ax1, ay1);
-    lastGrid = { dense, cols: slots.cols, rows: slots.rows, cell: Math.round((slots.cell || 0) * 10) / 10, tiles: slots.length, rowCounts: slots.rowCounts };
+    lastGrid = { dense: n > DENSE_FROM, cols: slots.cols, rows: slots.rows, cell: Math.round((slots.cell || 0) * 10) / 10, tiles: slots.length, rowCounts: slots.rowCounts };
     const pad = Math.max(5, (slots.cell || 60) * 0.07);
     Wd.shown.forEach((I, i) => {
       const sl = slots[i]; if (!sl) return;
@@ -418,7 +409,6 @@ function drawWalletHeader(x, Wd, st) {
       x.fillStyle = st.line; x.globalAlpha = 0.55;
       x.beginPath(); x.roundRect(sl.x + pad / 2, sl.y + pad / 2, sl.s - pad, sl.s - pad, Math.min(18, sl.s * 0.16)); x.fill(); x.globalAlpha = 1;
       if (I.sprite) pocket(x, I, sl.x + sl.s / 2, sl.y + sl.s - pad * 1.4, sl.s - pad * 2.6, { shadow: false, maxW: sl.s - pad * 2.4 });
-      if (I.rarity && RHEX[I.rarity] && I.rarity !== 'Common') { x.fillStyle = RHEX[I.rarity]; x.beginPath(); x.arc(sl.x + sl.s - pad - 6, sl.y + pad + 6, Math.max(3, sl.s * 0.04), 0, 7); x.fill(); }
     });
   }
   x.restore();
@@ -436,28 +426,24 @@ function photoZoneTop(x, w) {
   return top;
 }
 
-// 1-6 Pockets, big. Horizontally centred across the safe width (or in the space right of the wallet text
-// when "Wallet & count" is on). Vertically around the visual middle, moved up if needed so neither the
-// sprites nor the labels (when "Names & numbers" is on) touch the photo zone.
-function drawFew(x, Wd, st, info) {
+// 1-6 Pockets, big, art only (no names, "#id · stage" or rarity dots). Horizontally centred across the
+// safe width, under the slim top line when "Wallet" or "Count" is on. Vertically around the visual middle,
+// moved up if needed so the sprites stay clear of the photo zone.
+function drawFew(x, Wd, st, textOn) {
   const n = Wd.shown.length;
-  const labels = showNames;
-  const x0 = info ? 660 : SAFE_L, x1 = info ? 1360 : SAFE_R;
+  const x0 = SAFE_L, x1 = SAFE_R;
   const W = x1 - x0;
   const cell = Math.min(W / n, n <= 2 ? 420 : n <= 4 ? 320 : 260);
   const total = cell * n, sx = x0 + (W - total) / 2;
 
-  const nameSize = n === 1 ? 44 : n <= 3 ? 36 : 30;
-  const idSize = 22;
-  const labelH = labels ? 52 + 32 + 34 : 0; // name, #id · stage, rarity dot (dot centre at +108, +5 radius)
-  const top = 18, bottomLimit = 488;
-  // allowed bottom for the whole group (sprite + labels) given its horizontal span
+  const top = textOn ? TOP_ART_TOP : 18, bottomLimit = 488;
+  // allowed bottom for the sprites given their horizontal span
   const zoneTop = photoZoneTop(sx + 6, total - 12);
   const bottom = Math.min(bottomLimit, zoneTop - 6);
   const avail = bottom - top;
   // sprite height: fill the space, capped so single Pockets don't get silly
-  let sh = Math.min(avail - labelH - 10, n === 1 ? 380 : n <= 3 ? 340 : 300);
-  const groupH = sh + labelH;
+  let sh = Math.min(avail - 10, n === 1 ? 380 : n <= 3 ? 340 : 300);
+  const groupH = sh;
   // centre the group vertically in the banner, then clamp into [top, bottom]
   let gTop = (HH - groupH) / 2 - 6;
   gTop = Math.max(top, Math.min(gTop, bottom - groupH));
@@ -467,15 +453,6 @@ function drawFew(x, Wd, st, info) {
     const cx = sx + cell * i + cell / 2;
     tileRects.push({ x: sx + cell * i, y: gTop, w: cell, h: groupH });
     if (I.sprite) pocket(x, I, cx, by, sh, { shadow: true, shadowCol: 'rgba(0,0,0,.28)', maxW: cell - 24 });
-    if (!labels) return;
-    x.textAlign = 'center';
-    x.fillStyle = st.ink;
-    const nm = fitText(x, I.title, 'serif', 600, nameSize, 18, cell - 16);
-    x.fillText(nm, cx, by + 52); drawnText.push(nm);
-    x.fillStyle = st.muted;
-    const line = fitText(x, `#${I.id}  ·  ${I.st.label}`, 'sans', 500, idSize, 14, cell - 14);
-    x.fillText(line, cx, by + 84); drawnText.push(line);
-    if (I.rarity && RHEX[I.rarity]) { x.fillStyle = RHEX[I.rarity]; x.beginPath(); x.arc(cx, by + 108, 5, 0, 7); x.fill(); }
   });
 }
 
@@ -487,8 +464,8 @@ function drawWalletPfp(x, Wd, st) {
   x.fillRect(0, 0, PW, PH);
   // Collage stays inside the circle X crops to.
   const n = Math.min(Wd.shown.length, 9); // small collage: the best nine, so each stays readable
-  // With "Wallet & count" on, the earlier layout: smaller collage higher up, "N Pockets" beneath.
-  const box = showWalletInfo ? 276 : 312, bx = (PW - box) / 2, by0 = showWalletInfo ? 40 : (PH - box) / 2;
+  // With "Count" on, the earlier layout: smaller collage higher up, "N Pockets" beneath.
+  const box = showCount ? 276 : 312, bx = (PW - box) / 2, by0 = showCount ? 40 : (PH - box) / 2;
   const g = n === 1 ? { rows: 1, cols: 1, cell: box } : n === 2 ? { rows: 1, cols: 2, cell: box / 2 } : gridFor(n, box, box);
   const side = Math.min(g.cell, box);
   const slots = rowSlots(n, { rows: g.rows, cols: g.cols, cell: side }, bx, by0, box, box);
@@ -496,11 +473,11 @@ function drawWalletPfp(x, Wd, st) {
     const I = Wd.shown[i], sl = slots[i];
     if (n > 1) { x.fillStyle = st.line; x.globalAlpha = 0.5; x.beginPath(); x.roundRect(sl.x + 3, sl.y + 3, sl.s - 6, sl.s - 6, 12); x.fill(); x.globalAlpha = 1; }
     if (I.sprite) {
-      if (n === 1) pocket(x, I, 200, showWalletInfo ? 300 : 326, showWalletInfo ? 230 : 276, { shadow: true, shadowCol: 'rgba(0,0,0,.3)', maxW: showWalletInfo ? 230 : 276 });
+      if (n === 1) pocket(x, I, 200, showCount ? 300 : 326, showCount ? 230 : 276, { shadow: true, shadowCol: 'rgba(0,0,0,.3)', maxW: showCount ? 230 : 276 });
       else pocket(x, I, sl.x + sl.s / 2, sl.y + sl.s - 6, sl.s - 14, { shadow: false, maxW: sl.s - 14 });
     }
   }
-  if (showWalletInfo) {
+  if (showCount) {
     x.fillStyle = st.muted; x.font = font('sans', 600, 22); x.textAlign = 'center';
     const label = plural(Wd.total, 'Pocket');
     x.fillText(label, 200, 364); drawnText.push(label);
@@ -680,8 +657,8 @@ function paintShell() {
         </div>
         <div class="bn-styles bn-toggles" role="group" aria-label="Show text" hidden>
           <span>Text</span>
-          <button type="button" class="bn-toggle" data-toggle="info" role="switch" aria-checked="${showWalletInfo}"><i aria-hidden="true"></i>Wallet &amp; count</button>
-          <button type="button" class="bn-toggle" data-toggle="names" role="switch" aria-checked="${showNames}"><i aria-hidden="true"></i>Names &amp; numbers</button>
+          <button type="button" class="bn-toggle" data-toggle="wallet" role="switch" aria-checked="${showWallet}"><i aria-hidden="true"></i>Wallet</button>
+          <button type="button" class="bn-toggle" data-toggle="count" role="switch" aria-checked="${showCount}"><i aria-hidden="true"></i>Count</button>
         </div>
       </div>
       <p class="bn-err" role="status"></p>
@@ -728,7 +705,7 @@ function paintShell() {
   root.querySelectorAll('.bn-toggle[data-toggle]').forEach((b) => b.addEventListener('click', () => {
     const on = b.getAttribute('aria-checked') !== 'true';
     b.setAttribute('aria-checked', String(on));
-    if (b.dataset.toggle === 'info') showWalletInfo = on; else showNames = on;
+    if (b.dataset.toggle === 'wallet') showWallet = on; else showCount = on;
     render();
   }));
 }

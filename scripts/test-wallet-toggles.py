@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Wallet-banner text toggles ("Wallet & count", "Names & numbers"): both off by default, text only when on,
+"""Wallet-banner text toggles ("Wallet", "Count"): both off by default, wallet address / count only when on,
+no Pocket names, "#id · stage" or labels ever,
 downloads match the preview, safe zone + centring for 1/3/5/6/17/73/100 in all 4 combos, PNG sizes,
 single-Pocket mode unchanged (no toggles), console, mobile.
 Usage: test-wallet-toggles.py [BASE] [OUT_DIR]"""
@@ -19,7 +20,7 @@ ADDR = re.compile(r'^0x[0-9a-f]{4}…[0-9a-f]{4}$', re.I)
 COUNT = re.compile(r'^\d[\d,]*\s+Pockets?$')
 SPLIT = re.compile(r'\b\d[\d,]*\s+(Plants?|Seeds?|Spirits?)\b', re.I)
 IDLINE = re.compile(r'^#\d+\s+·\s+')
-COMBOS = [(False, False, 'off'), (True, False, 'info'), (False, True, 'names'), (True, True, 'both')]
+COMBOS = [(False, False, 'off'), (True, False, 'wallet'), (False, True, 'count'), (True, True, 'both')]
 
 
 def rect_hits(t, c, m):
@@ -42,8 +43,8 @@ async def ready(page):
     await page.wait_for_timeout(300)
 
 
-async def set_toggles(page, info, names):
-    await page.evaluate('''([i,n]) => { for (const [k,v] of [['info',i],['names',n]]) { const b=document.querySelector(`.bn-toggle[data-toggle=${k}]`); if ((b.getAttribute('aria-checked')==='true')!==!!v) b.click(); } }''', [info, names])
+async def set_toggles(page, wl, ct):
+    await page.evaluate('''([i,n]) => { for (const [k,v] of [['wallet',i],['count',n]]) { const b=document.querySelector(`.bn-toggle[data-toggle=${k}]`); if ((b.getAttribute('aria-checked')==='true')!==!!v) b.click(); } }''', [wl, ct])
     await page.wait_for_timeout(350)
 
 
@@ -93,60 +94,45 @@ async def main():
         ctx, page, errs = await open_page(b, f'#/banner/{FIVE}')
         await ready(page)
         s = await state(page)
-        ok('toggles: two switches, "Wallet & count" and "Names & numbers", shown on the wallet page',
-           [t['label'] for t in s['tog']] == ['Wallet & count', 'Names & numbers'] and all(t['role'] == 'switch' for t in s['tog']) and s['groupHidden'] is False, tog=s['tog'])
+        ok('toggles: exactly two switches, "Wallet" and "Count" (no "Names & numbers"), shown on the wallet page',
+           [t['label'] for t in s['tog']] == ['Wallet', 'Count'] and all(t['role'] == 'switch' for t in s['tog']) and s['groupHidden'] is False, tog=s['tog'])
         ok('toggles: both OFF by default', all(not t['on'] for t in s['tog']), tog=s['tog'])
         ok('default: no text drawn on the header or PFP (pure art)', s['drawn'] == [], drawn=s['drawn'])
         await page.screenshot(path=str(OUT / 'page-toggles-default.png'), full_page=False)
-
-        for info, names, lab in COMBOS:
-            await set_toggles(page, info, names)
-            s = await state(page)
-            has_addr = any(ADDR.match(t) for t in s['drawn']); has_count = any(COUNT.match(t) for t in s['drawn']); has_split = any(SPLIT.search(t) and not IDLINE.match(t) for t in s['drawn'])
-            ids = [t for t in s['drawn'] if IDLINE.match(t)]
-            tag = f'5-Pocket [{lab}]'
-            ok(f'{tag}: toggle states match', [t['on'] for t in s['tog']] == [info, names], tog=[t['on'] for t in s['tog']])
-            if info:
-                ok(f'{tag}: wallet, "N Pockets" and stage split appear (header) and "N Pockets" under the PFP', has_addr and has_count and has_split and s['drawn'].count(next(t for t in s['drawn'] if COUNT.match(t))) == 2, drawn=s['drawn'])
-            else:
-                ok(f'{tag}: no wallet, count or stage split drawn', not has_addr and not has_count and not has_split, drawn=s['drawn'])
-            if names:
-                titles = [t for t in s['drawn'] if t in title.values()]
-                ok(f'{tag}: "#id · stage" under each of the 5 Pockets', len(ids) == 5, ids=ids)
-            else:
-                ok(f'{tag}: no Pocket names or "#id · stage" drawn', not ids and not [t for t in s['drawn'] if t in title.values()], drawn=s['drawn'])
-            ok(f'{tag}: header 1500x500, PFP 400x400', png_size(s['header']['url']) == (1500, 500) and png_size(s['pfp']['url']) == (400, 400))
-            ok(f'{tag}: downloads match the preview', s['dl'].get('header') == s['header']['url'] and s['dl'].get('pfp') == s['pfp']['url'])
-        ok('5-Pocket: no console errors', not errs, errs=errs[:3])
         await ctx.close()
 
-        # ---- safe zone + centring, all sizes, all combos
+        # ---- safe zone + centring + text, all sizes, all combos
         for n in (1, 3, 5, 6, 17, 73, 100):
             addr = W[n]
             ctx, page, errs = await open_page(b, f'#/banner/{addr}')
             await ready(page)
-            for info, names, lab in COMBOS:
-                await set_toggles(page, info, names)
+            for wl, ct, lab in COMBOS:
+                await set_toggles(page, wl, ct)
                 s = await state(page)
-                tiles = s['tiles']; exp_n = min(n, 100)
+                tiles = s['tiles']; exp_n = min(n, 100); drawn = s['drawn']
                 tag = f'{n} [{lab}]'
                 x0 = min(t['x'] for t in tiles); x1 = max(t['x'] + t['w'] for t in tiles); cx = (x0 + x1) / 2
                 zone = [t for t in tiles if rect_hits(t, GUIDE, MARGIN) or rect_hits(t, AVATAR_OLD, MARGIN)]
                 side = [t for t in tiles if t['x'] < 119.5 or t['x'] + t['w'] > 1380.5 or t['y'] < -0.5 or t['y'] + t['h'] > 500.5]
+                ok(f'{tag}: toggle states match', [t['on'] for t in s['tog']] == [wl, ct], tog=[t['on'] for t in s['tog']])
                 ok(f'{tag}: one tile rect per shown Pocket', len(tiles) == exp_n, tiles=len(tiles))
                 ok(f'{tag}: nothing touches the profile-photo zone (+{MARGIN}px)', not zone, hits=len(zone), sample=zone[:1])
                 ok(f'{tag}: nothing in the side strips', not side, hits=len(side))
-                if info and n <= 30:
-                    # wallet text in the left column: the art is centred in the space right of it (660-1360 -> 1010)
-                    ok(f'{tag}: art centred beside the wallet text', abs(cx - 1010) <= 60, cx=round(cx, 1))
+                ok(f'{tag}: art centred across the safe width (within 60px of 750)', abs(cx - 750) <= 60, cx=round(cx, 1))
+                has_addr = any(ADDR.match(t) for t in drawn)
+                counts = [t for t in drawn if COUNT.match(t)]
+                has_split = any(SPLIT.search(t) and not IDLINE.match(t) for t in drawn)
+                ok(f'{tag}: shortened wallet {"shown" if wl else "hidden"}', has_addr == wl, drawn=drawn)
+                if ct:
+                    ok(f'{tag}: "N Pockets" in the header and under the PFP, plus stage split', len(counts) == 2 and has_split, drawn=drawn)
                 else:
-                    ok(f'{tag}: group centred across the safe width (within 60px of 750)', abs(cx - 750) <= 60, cx=round(cx, 1))
-                ids = [t for t in s['drawn'] if IDLINE.match(t)]
-                if n <= 6:
-                    ok(f'{tag}: Pocket labels {"shown" if names else "hidden"}', (len(ids) == n) if names else not ids, ids=len(ids))
-                winfo = [t for t in s['drawn'] if ADDR.match(t) or COUNT.match(t)]
-                ok(f'{tag}: wallet & count {"shown" if info else "hidden"}', bool(winfo) if info else not winfo, winfo=winfo)
-                ok(f'{tag}: PNG sizes', png_size(s['header']['url']) == (1500, 500) and png_size(s['pfp']['url']) == (400, 400))
+                    ok(f'{tag}: no count or stage split drawn', not counts and not has_split, drawn=drawn)
+                labels = [t for t in drawn if IDLINE.match(t) or t in title.values()]
+                ok(f'{tag}: no Pocket names or "#id · stage" ever', not labels, labels=labels)
+                allowed = [t for t in drawn if not (ADDR.match(t) or COUNT.match(t) or (SPLIT.search(t) and not IDLINE.match(t)) or re.fullmatch(r'\+\d[\d,]* more|Showing the best \d+', t))]
+                ok(f'{tag}: no other text on the images', not allowed, other=allowed)
+                ok(f'{tag}: PNG sizes 1500x500 / 400x400', png_size(s['header']['url']) == (1500, 500) and png_size(s['pfp']['url']) == (400, 400))
+                ok(f'{tag}: downloads match the preview', s['dl'].get('header') == s['header']['url'] and s['dl'].get('pfp') == s['pfp']['url'])
             ok(f'{n}: no console errors', not errs, errs=errs[:2])
             await ctx.close()
 
