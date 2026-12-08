@@ -405,9 +405,47 @@ function setBanner(on, id) {
     .catch(() => { if (el) el.innerHTML = '<p class="bn-err">Could not load profile banners. <a href="#/soil">Back to the almanac</a></p>'; });
 }
 
+let timelineOn = false, timelineMod = null;
+function setTimeline(on, id) {
+  const el = $('#timeline');
+  if (!on) {
+    if (!timelineOn) return;
+    timelineOn = false;
+    if (el) el.hidden = true;
+    document.body.classList.remove('tl-on');
+    timelineMod?.closeTimeline?.();
+    return;
+  }
+  timelineOn = true;
+  if (el) el.hidden = false;
+  document.body.classList.add('tl-on');
+  closeDetail(true);
+  document.body.dataset.view = 'soil';
+  $('#title').textContent = 'Growth timeline';
+  $('#eyebrow').textContent = 'Free · No sign-in';
+  $('#tagline').textContent = 'Pick a Pocket and read its whole story: when it was minted, planted and watered, and every time it changed hands.';
+  document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', 'false'));
+  document.querySelector('meta[name=theme-color]').content = '#1a110b';
+  import('./timeline.js?v=20261208t').then((m) => { timelineMod = m; if (!timelineOn) return; m.openTimeline({ byId: () => S.byId, atlas: () => ATLAS, ready: () => stateP }, id); })
+    .catch(() => { if (el) el.innerHTML = '<p class="tl-err">Could not load the timeline. <a href="#/soil">Back to the almanac</a></p>'; });
+}
+
 let walletReturn = ''; // the exact wallet card you left from, so closing a Pocket opened from a wallet lands back on that card
 function route(e) {
   const old = e && e.oldURL ? e.oldURL.slice(e.oldURL.indexOf('#')) : '';
+  const tlm = location.hash.match(/^#\/?timeline(?:\/([^/?#]*))?/i);
+  if (tlm) {
+    if (worldOn) { setWorld(false); wrappedBack = ''; }
+    if (wrappedOn) setWrapped(false);
+    if (gameOn) setGame(false);
+    if (memeOn) setMeme(false);
+    if (bannerOn) setBanner(false);
+    if (!S.list.length) { document.body.dataset.view = S.view; setView(S.view); }
+    closeDetail(true);
+    setTimeline(true, tlm[1] ? (() => { try { return decodeURIComponent(tlm[1]); } catch { return tlm[1]; } })() : null);
+    return;
+  }
+  if (timelineOn) { setTimeline(false); document.body.dataset.view = S.view; setView(S.view); }
   const wdm = location.hash.match(/^#\/?world(?:\/([^/?#]*))?\/?(?:\?([^#]*))?$/i) || (/^#\/?world(?:[/?]|$)/i.test(location.hash) ? [location.hash, '!', ''] : null);
   if (wdm) {
     const was = gameOn || memeOn;
@@ -549,7 +587,7 @@ function renderDetail(p, meta, chainOwner, shares, loaded) {
     ${state}
     ${owner ? `<div class="box"><h3>Owner</h3><div class="owner"><a href="${EXPLORER}/address/${owner}" target="_blank" rel="noopener"><code>${short(owner)}</code></a>${chainOwner ? '<span class="verified">✓ read on-chain just now</span>' : loaded ? '' : '<span class="note" style="margin:0">checking chain…</span>'}</div></div>` : ''}
     <div class="box"><h3>Traits</h3><div class="traits">${traitsHTML || '<div class="skel"></div>'}</div></div>
-    <div class="links"><a class="btn" href="#/wrapped/${p.i}">Wrapped</a><a class="btn" href="#/meme/${p.i}">Make a meme</a><a class="btn" href="#/play/${p.i}">Play as #${p.i}</a><a class="btn" href="#/world/${p.i}">Roam in 3D</a><a class="btn" href="#/banner/${p.i}">Profile banners</a><a class="btn ghost" href="${MARKET}/${p.i}" target="_blank" rel="noopener">Open on pocketpad.io ↗</a><a class="btn ghost" href="${EXPLORER}/token/${CONTRACT}/instance/${p.i}" target="_blank" rel="noopener">Explorer ↗</a></div>`;
+    <div class="links"><a class="btn" href="#/wrapped/${p.i}">Wrapped</a><a class="btn" href="#/meme/${p.i}">Make a meme</a><a class="btn" href="#/play/${p.i}">Play as #${p.i}</a><a class="btn" href="#/world/${p.i}">Roam in 3D</a><a class="btn" href="#/timeline/${p.i}">Growth timeline</a><a class="btn" href="#/banner/${p.i}">Profile banners</a><a class="btn ghost" href="${MARKET}/${p.i}" target="_blank" rel="noopener">Open on pocketpad.io ↗</a><a class="btn ghost" href="${EXPLORER}/token/${CONTRACT}/instance/${p.i}" target="_blank" rel="noopener">Explorer ↗</a></div>`;
   $('#dBody').innerHTML = html;
   const ar = $('#dBody .ar-room');
   if (ar) wireAr(ar, p);

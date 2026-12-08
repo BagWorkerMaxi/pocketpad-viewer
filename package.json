@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "snapshot": "node scripts/snapshot.mjs && node scripts/build-data.mjs && python3 scripts/atlas.py && python3 scripts/build-ar-pocket.py",
+    "snapshot": "node scripts/snapshot.mjs && node scripts/build-data.mjs && (node scripts/timeline.mjs || echo \"timeline step skipped, keeping the previous timeline files\") && python3 scripts/atlas.py && python3 scripts/build-ar-pocket.py",
+    "timeline": "node scripts/timeline.mjs",
     "build-data": "node scripts/build-data.mjs",
     "dev": "node scripts/dev-server.mjs",
     "atlas": "python3 scripts/atlas.py"
