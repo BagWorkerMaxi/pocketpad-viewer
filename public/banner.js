@@ -40,7 +40,11 @@ let A = null, root = null, styleKey = 'ink', currentId = null, night = false, di
 let mode = 'pocket', walletAddr = null, walletBad = null; // wallet mode: a valid 0x address, or a message for a bad one
 
 const RAR = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'One of One'];
-const WALLET_MAX = 30; // past this the banner shows the best ones and a "+N more" tag
+const WALLET_MAX = 100;
+const DENSE_FROM = 30; // above this the text moves into a top band so the grid can be wide and dense
+const DENSE_TOP = 124; // top of the dense grid, just under the top band
+const DENSE_BOTTOM = 476;
+const DENSE_X0 = 112, DENSE_X1 = 1388; // sprites may sit a little inside the text's side margin; X's photo circle only reaches the bottom-left corner
 const ADDR_RE = /^0x[0-9a-fA-F]{40}$/;
 const shortAddr = (a) => a.slice(0, 6) + '…' + a.slice(-4);
 const plural = (n, one, many) => `${n.toLocaleString('en-US')} ${n === 1 ? one : (many || one + 's')}`;
@@ -260,14 +264,48 @@ function fitText(x, text, fam, weight, size, minSize, maxW) {
   return text;
 }
 
+
+// Dense wallets: one slim line across the top (wallet, count, stage split, "+N more"), so the grid
+// below can span the full width between the side crops. Sits well above X's profile-photo circle.
+function drawWalletTopBand(x, Wd, st) {
+  const y = 92;
+  x.textAlign = 'left';
+  let cx = SIDE;
+  x.fillStyle = st.muted; x.font = font('sans', 600, 28);
+  x.fillText(Wd.short, cx, y); drawnText.push(Wd.short);
+  cx += x.measureText(Wd.short).width + 34;
+  x.fillStyle = st.ink;
+  const head = plural(Wd.total, 'Pocket');
+  x.font = font('serif', 600, 60);
+  x.fillText(head, cx, y + 4); drawnText.push(head);
+  cx += x.measureText(head).width + 30;
+  x.fillStyle = st.muted; x.font = font('sans', 500, 26);
+  const meta = countsLine(Wd.counts);
+  if (meta) { x.fillText(meta, cx, y); drawnText.push(meta); cx += x.measureText(meta).width + 30; }
+  if (Wd.more > 0) {
+    const label = `+${Wd.more.toLocaleString('en-US')} more`;
+    x.font = font('sans', 700, 22);
+    const tw = x.measureText(label).width, pw = tw + 32, ph = 40, py = y - 30;
+    x.fillStyle = st.line; x.beginPath(); x.roundRect(cx, py, pw, ph, 20); x.fill();
+    x.strokeStyle = st.faint; x.globalAlpha = 0.5; x.lineWidth = 1.5; x.stroke(); x.globalAlpha = 1;
+    x.fillStyle = st.accent; x.fillText(label, cx + 16, y - 2); drawnText.push(label);
+    cx += pw + 14;
+    x.font = font('sans', 500, 20); x.fillStyle = st.faint;
+    const sub = `Showing the best ${Wd.shown.length}`;
+    if (cx + x.measureText(sub).width <= HW - SIDE) { x.fillText(sub, cx, y - 2); drawnText.push(sub); }
+  }
+}
+
 function drawWalletHeader(x, Wd, st) {
   x.save();
   x.clearRect(0, 0, HW, HH);
   fillBg(x, HW, HH, st, parseInt(Wd.addr.slice(2, 8), 16) % 9973 + 5);
 
   const n = Wd.shown.length;
+  lastGrid = null;
   // Text column: top-left, clear of the profile photo and the side crop.
   const left = SIDE, top = Wd.more > 0 ? 92 : 112; // with the "+N more" pill the block sits higher so it clears the photo circle
+  if (!(n > DENSE_FROM)) {
   x.textAlign = 'left';
   x.fillStyle = st.muted; x.font = font('sans', 600, 28);
   x.fillText(Wd.short, left, top); drawnText.push(Wd.short);
@@ -292,8 +330,13 @@ function drawWalletHeader(x, Wd, st) {
     const sub = `Showing the best ${n}`; x.fillText(sub, px + pw + 16, py + 29); drawnText.push(sub);
   }
 
-  // Art area, right of the text.
-  const ax0 = n <= 6 ? 660 : 600, ax1 = 1360, ay0 = 40, ay1 = 460;
+  }
+
+  const dense = n > DENSE_FROM;
+  if (dense) drawWalletTopBand(x, Wd, st);
+
+  // Art area, right of the text (up to 6 and mid-size), or a wide band under the text (dense).
+  const ax0 = dense ? DENSE_X0 : (n <= 6 ? 660 : 600), ax1 = dense ? DENSE_X1 : 1360, ay0 = dense ? DENSE_TOP : 40, ay1 = dense ? DENSE_BOTTOM : 460;
   const aw = ax1 - ax0, ah = ay1 - ay0;
   if (n <= 6) {
     // A few Pockets: big, with names.
@@ -307,15 +350,16 @@ function drawWalletHeader(x, Wd, st) {
       x.fillStyle = st.ink;
       const nm = fitText(x, I.title, 'serif', 600, n === 1 ? 40 : 30, 18, cell - 16);
       x.fillText(nm, cx, by + 52); drawnText.push(nm);
-      x.fillStyle = st.muted; x.font = font('sans', 500, 21);
-      const line = `#${I.id}  ·  ${I.st.label}`;
+      x.fillStyle = st.muted;
+      const line = fitText(x, `#${I.id}  ·  ${I.st.label}`, 'sans', 500, 21, 14, cell - 14);
       x.fillText(line, cx, by + 84); drawnText.push(line);
       if (I.rarity && RHEX[I.rarity]) { x.fillStyle = RHEX[I.rarity]; x.beginPath(); x.arc(cx, by + 108, 5, 0, 7); x.fill(); }
     });
   } else {
     // More: a neat grid of sprites on soft tiles, no labels (they would be too small to read).
-    const g = gridFor(n, aw, ah, 150);
+    const g = gridFor(n, aw, ah, dense ? 110 : 150);
     const slots = rowSlots(n, g, ax0, ay0, aw, ah);
+    lastGrid = { dense, cols: g.cols, rows: g.rows, cell: Math.round(g.cell * 10) / 10, tiles: slots.length };
     const pad = Math.max(5, g.cell * 0.07);
     Wd.shown.forEach((I, i) => {
       const sl = slots[i]; if (!sl) return;
@@ -371,7 +415,7 @@ function canvas(w, h) {
   return { c, x };
 }
 
-let headerCv = null, pfpCv = null;
+let headerCv = null, pfpCv = null, lastGrid = null;
 let drawnText = [];
 
 async function render() {
@@ -475,7 +519,7 @@ async function renderWallet() {
   bindDownloads(`pocket-wallet-${walletAddr.slice(2, 8)}`);
   window.__bannerState = { mode: 'wallet', state: 'ready' };
   window.__bannerExport = () => ({
-    mode: 'wallet', addr: walletAddr, short: Wd.short, total: Wd.total, shown: Wd.shown.map((I) => I.id), shownN: Wd.shown.length, more: Wd.more, counts: Wd.counts,
+    mode: 'wallet', layout: n0(Wd) , grid: lastGrid, addr: walletAddr, short: Wd.short, total: Wd.total, shown: Wd.shown.map((I) => I.id), shownN: Wd.shown.length, more: Wd.more, counts: Wd.counts,
     style: styleKey, drawn: [...drawnText],
     header: { w: headerCv.c.width, h: headerCv.c.height, url: headerCv.c.toDataURL('image/png') },
     pfp: { w: pfpCv.c.width, h: pfpCv.c.height, url: pfpCv.c.toDataURL('image/png') },
@@ -496,6 +540,7 @@ function bindDownloads(base) {
   mk('[data-dl=pfp]', pfpCv.c, `${base}-pfp.png`);
 }
 
+function n0(Wd) { const n = Wd.shown.length; return n <= 6 ? 'few' : n <= DENSE_FROM ? 'side' : 'dense'; }
 function setTarget(q) {
   // q: result of parseQuery. Sets mode + target, never throws.
   walletBad = null;

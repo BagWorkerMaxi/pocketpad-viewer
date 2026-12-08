@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Wallet banners (#/banner/0x…): sizes, layouts (few / grid / best-30 + "+N more"), single, empty, invalid,
+"""Wallet banners (#/banner/0x…): sizes, layouts (few / grid / dense up to 100, best-100 + "+N more" above 100), single, empty, invalid,
 styles, mobile, console, and that the single-Pocket mode still works.
 Usage: test-wallet-banners.py [BASE] [OUT_DIR]"""
 from __future__ import annotations
@@ -16,6 +16,7 @@ IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605
 RAR = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'One of One']
 DEAD = '0x000000000000000000000000000000000000dEaD'
 SOLANA = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU'
+CAP = 100  # wallet banner cap (was 30)
 SHORT = re.compile(r'^0x[0-9a-f]{4}…[0-9a-f]{4}$')
 WATER = re.compile(r"\b\d+\s*h\s*\d+\s*m\b|time left|thirsty|clock|countdown|watering", re.I)
 MARK = re.compile(r"almanac|pocket[ -]?pad|pocket[ -]?viewer|vercel|https?:|www\.|\.app\b|\.io\b|watermark", re.I)
@@ -43,7 +44,9 @@ def pick_wallets(snap):
     mid = first(lambda n: 8 <= n <= 20)
     many = first(lambda n: 40 <= n <= 90, key=lambda a: -by[a])
     one = first(lambda n: n == 1)
-    return {'few': few, 'mid': mid, 'many': many, 'one': one}, owners, rar
+    biggest = first(lambda n: n == max(by.values()))
+    six = first(lambda n: n == 6)
+    return {'few': few, 'mid': mid, 'many': many, 'one': one, 'biggest': biggest, 'six': six}, owners, rar
 
 
 def save_png(url, path: Path):
@@ -81,7 +84,7 @@ async def main():
         b = await p.chromium.launch(executable_path='/usr/bin/google-chrome', args=ARGS)
 
         # ---- ready wallets
-        for key in ('few', 'mid', 'many', 'one'):
+        for key in ('few', 'six', 'mid', 'many', 'biggest', 'one'):
             addr = W[key]; mine = owners[addr]; total = len(mine)
             ctx, page, errs = await open_page(b, f'#/banner/{addr}')
             await wait_state(page, 'ready')
@@ -96,13 +99,24 @@ async def main():
             label = '1 Pocket' if total == 1 else f'{total} Pockets'
             ok(f'{key} ({total}): count text "{label}"', label in d['drawn'], drawn=d['drawn'][:6])
             ok(f'{key} ({total}): only this wallet\'s Pockets are shown', all(i in mine for i in d['shown']) and len(set(d['shown'])) == len(d['shown']), shown=d['shown'][:8])
-            exp_shown = min(total, 30)
-            ok(f'{key} ({total}): shows {exp_shown}, "+N more" only past 30', d['shownN'] == exp_shown and d['more'] == max(0, total - 30) and (any(re.fullmatch(r'\+\d[\d,]* more', t) for t in d['drawn']) == (total > 30)), shownN=d['shownN'], more=d['more'])
+            exp_shown = min(total, CAP)
+            ok(f'{key} ({total}): shows {exp_shown}, "+N more" only past {CAP}', d['shownN'] == exp_shown and d['more'] == max(0, total - CAP) and (any(re.fullmatch(r'\+\d[\d,]* more', t) for t in d['drawn']) == (total > CAP)), shownN=d['shownN'], more=d['more'])
+            lay = 'few' if exp_shown <= 6 else 'side' if exp_shown <= 30 else 'dense'
+            ok(f'{key} ({total}): layout is {lay}', d.get('layout') == lay, layout=d.get('layout'), grid=d.get('grid'))
+            if lay in ('side', 'dense'):
+                g = d.get('grid') or {}
+                ok(f'{key} ({total}): grid holds all {exp_shown} shown', g.get('tiles') == exp_shown, grid=g)
+            if lay == 'dense' and exp_shown >= 90:
+                g = d.get('grid') or {}
+                ok(f'{key} ({total}): dense grid about 20x5 with cells near 60-70px', g.get('cols') == 20 and g.get('rows') == 5 and 58 <= g.get('cell', 0) <= 72, grid=g)
             # best first: rarity desc (then stage), so no shown Pocket may be rarer-ranked below one that was left out
-            if total > 30:
+            shown_r = [RAR.index(rar.get(i, 'Common')) for i in d['shown']]
+            if total > CAP:
                 shown_r = [RAR.index(rar.get(i, 'Common')) for i in d['shown']]
                 left_r = [RAR.index(rar.get(i, 'Common')) for i in mine if i not in d['shown']]
                 ok(f'{key} ({total}): the best ones are shown first', shown_r == sorted(shown_r, reverse=True) and min(shown_r) >= max(left_r), top=shown_r[:6], maxLeft=max(left_r))
+            else:
+                ok(f'{key} ({total}): ordered best first (rarity never rises down the list)', shown_r == sorted(shown_r, reverse=True), top=shown_r[:8])
             if total <= 6:
                 titles = [t for t in d['drawn'] if re.match(r'^#\d+  ·  ', t)]
                 ok(f'{key} ({total}): few Pockets are big with names', len(titles) == total, labels=titles)

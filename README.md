@@ -14,7 +14,7 @@ Not affiliated with Pocket Pad. No wallet connect, no sign-in.
 - **Meme Maker** (`#/meme`): 15 drawn scenes and real-data captions for any Pocket, exported as PNG.
 - **Pocket Run** (`#/play`): a mini-game with all-time Seeds, Plants and Spirits leaderboards.
 - **Profile banners** (`#/banner`): type a Pocket number and download an X header (1500×500) and a profile picture (400×400), drawn in the browser from the Pocket's art, stage and traits, with three backgrounds (Ink, Paper, Dusk). Free, no sign-in.
-- **Wallet banners** (on the same `#/banner` page): paste the 0x wallet address that owns your Pockets and download the same header (1500×500) and profile picture (400×400) showing them all, with the wallet shortened and a count. A wallet with more than 30 shows its best 30 plus a “+N more” tag. Ownership comes from the latest daily snapshot.
+- **Wallet banners** (on the same `#/banner` page): paste the 0x wallet address that owns your Pockets and download the same header (1500×500) and profile picture (400×400) showing them all, with the wallet shortened and a count. Up to 6 Pockets are shown big with names, 7 to 30 in a grid beside the wallet text, and more than 30 in a dense grid under it (about 20×5 for 100). A wallet with more than 100 shows its best 100 plus a “+N more” tag. Ownership comes from the latest daily snapshot.
 - **Share cards**: links to a Pocket or a World view get their own preview image.
 
 Contract `0x3a98de41a0df554f6b69ca1b5a1ad93a745ab1f2` (chainId 4663).
