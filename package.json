@@ -3,10 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "snapshot": "node scripts/snapshot.mjs && node scripts/build-data.mjs && python3 scripts/atlas.py && python3 scripts/build-ar-pocket.py",
+    "snapshot": "node scripts/snapshot.mjs && node scripts/build-data.mjs && python3 scripts/atlas.py && python3 scripts/mosaic-atlas.py && python3 scripts/build-ar-pocket.py",
     "build-data": "node scripts/build-data.mjs",
     "dev": "node scripts/dev-server.mjs",
-    "atlas": "python3 scripts/atlas.py"
+    "atlas": "python3 scripts/atlas.py",
+    "mosaic-atlas": "python3 scripts/mosaic-atlas.py"
   },
   "engines": {
     "node": ">=20"

@@ -405,8 +405,34 @@ function setBanner(on, id) {
     .catch(() => { if (el) el.innerHTML = '<p class="bn-err">Could not load profile banners. <a href="#/soil">Back to the almanac</a></p>'; });
 }
 
+let mosaicOn = false, mosaicMod = null;
+function setMosaic(on) {
+  const el = $('#mosaic');
+  if (!on) {
+    if (!mosaicOn) return;
+    mosaicOn = false;
+    if (el) el.hidden = true;
+    document.body.classList.remove('ms-on');
+    mosaicMod?.closeMosaic?.();
+    return;
+  }
+  mosaicOn = true;
+  if (el) el.hidden = false;
+  document.body.classList.add('ms-on');
+  closeDetail(true);
+  document.body.dataset.view = 'soil';
+  $('#title').textContent = 'Pocket Mosaic';
+  $('#eyebrow').textContent = 'Free · Private · No sign-in';
+  $('#tagline').textContent = 'Turn any picture into a mosaic of real Pockets, matched by colour. Zoom in and every dot is a Pocket.';
+  document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', 'false'));
+  document.querySelector('meta[name=theme-color]').content = '#1a110b';
+  import('./mosaic.js?v=20261208mo1').then((m) => { mosaicMod = m; if (!mosaicOn) return; m.openMosaic(); })
+    .catch(() => { if (el) el.innerHTML = '<p class="bn-err">Could not load the photo mosaic. <a href="#/soil">Back to the almanac</a></p>'; });
+}
+
 let walletReturn = ''; // the exact wallet card you left from, so closing a Pocket opened from a wallet lands back on that card
 function route(e) {
+  if (mosaicOn && !/^#\/?mosaic(?:[/?]|$)/i.test(location.hash)) { setMosaic(false); document.body.dataset.view = S.view; setView(S.view); }
   const old = e && e.oldURL ? e.oldURL.slice(e.oldURL.indexOf('#')) : '';
   const wdm = location.hash.match(/^#\/?world(?:\/([^/?#]*))?\/?(?:\?([^#]*))?$/i) || (/^#\/?world(?:[/?]|$)/i.test(location.hash) ? [location.hash, '!', ''] : null);
   if (wdm) {
@@ -452,6 +478,17 @@ function route(e) {
   const mm = location.hash.match(/^#\/?meme(?:\/(\d+))?/);
   if (mm) { if (bannerOn) setBanner(false); setMeme(true, mm[1] ? Number(mm[1]) : null); return; }
   if (memeOn) { setMeme(false); document.body.dataset.view = S.view; setView(S.view); }
+  if (/^#\/?mosaic(?:[/?]|$)/i.test(location.hash)) {
+    if (worldOn) { setWorld(false); wrappedBack = ''; }
+    if (wrappedOn) setWrapped(false);
+    if (gameOn) setGame(false);
+    if (memeOn) setMeme(false);
+    if (bannerOn) setBanner(false);
+    if (!S.list.length) { document.body.dataset.view = S.view; setView(S.view); }
+    closeDetail(true);
+    if (!mosaicOn) setMosaic(true);
+    return;
+  }
   const bm = location.hash.match(/^#\/?banner(?:\/([^/?#]+))?/);
   if (bm) {
     if (worldOn) { setWorld(false); wrappedBack = ''; }
