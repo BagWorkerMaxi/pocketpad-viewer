@@ -87,7 +87,7 @@ function paintShell() {
         <p class="ms-foot">Every tile is a real Pocket. Matched on your device, nothing uploaded.</p>
       </aside>
     </div>
-    <p class="ms-foot ms-foot-bot">A free Almanac tool. Unofficial, not affiliated with Pocket Pad. <a href="#/soil">Back to the almanac</a></p>
+    <p class="ms-foot ms-foot-bot">A free Pocket Viewer tool. Unofficial, not affiliated with Pocket Pad. <a href="#/soil">Back to Pocket Viewer</a></p>
   </div>`;
   const drop = $('#msDrop'), file = $('#msFile');
   drop.addEventListener('click', () => file.click());

@@ -429,9 +429,9 @@ function syncJokes(I) {
 function currentJoke() { return M.joke.custom.trim() || M.joke.list[M.joke.i]?.text || `pocket #${M.id}`; }
 function shareText(I) {
   const who = `Pocket #${I.id}${I.seg === 'reveal' && I.spirit?.name ? ` (${I.spirit.name})` : I.kind ? ` (${I.kind}${I.seg === 'plant' && /\bplant$/i.test(I.kind) ? '' : ' ' + I.stage.toLowerCase()})` : ''}`;
-  if (M.mode === 'card') return `${currentJoke()}\n\n${who} stat card, made with Pocket Almanac`;
-  if (M.mode === 'cap') return `${[M.cap.top, M.cap.bot].filter((t) => t && t.trim()).join(' / ')}\n\n${who} meme, made with Pocket Almanac`;
-  return `${who} in the "${tplById[M.tpl].name}" meme, made with Pocket Almanac`;
+  if (M.mode === 'card') return `${currentJoke()}\n\n${who} stat card, made with Pocket Viewer`;
+  if (M.mode === 'cap') return `${[M.cap.top, M.cap.bot].filter((t) => t && t.trim()).join(' / ')}\n\n${who} meme, made with Pocket Viewer`;
+  return `${who} in the "${tplById[M.tpl].name}" meme, made with Pocket Viewer`;
 }
 function shareLinks(I) { $('#mmX').href = `https://twitter.com/intent/tweet?text=${encodeURIComponent(shareText(I))}&url=${encodeURIComponent(SITE)}`; }
 function blob() { return M.move && isBuddy() ? gifBlob() : new Promise((res) => $('#mmCanvas').toBlob(res, 'image/png')); }

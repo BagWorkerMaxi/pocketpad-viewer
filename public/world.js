@@ -224,7 +224,7 @@ function skeleton(root) {
   <div class="wd-labels"></div>
   <div class="wd-mp-tags"></div>
   <header class="wd-top">
-    <button class="wd-ic wd-back" aria-label="Back to the almanac">${ICON.back}</button>
+    <button class="wd-ic wd-back" aria-label="Back to Pocket Viewer">${ICON.back}</button>
     <button type="button" class="wd-title" aria-label="Sky follows your local time. Tap to change day or night">
       <b>Pocket World</b><small class="wd-clock"></small>
     </button>
@@ -836,7 +836,7 @@ function mount(root, app, hooks) {
   try {
     const probe = document.createElement('canvas'); if (!(probe.getContext('webgl2') || probe.getContext('webgl'))) throw new Error('no webgl');
     renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: (devicePixelRatio || 1) < 2, powerPreference: 'high-performance', alpha: false });
-  } catch (e) { fail('This browser cannot run the 3D garden (it needs WebGL). You can still browse every Pocket in the almanac.'); return; }
+  } catch (e) { fail('This browser cannot run the 3D garden (it needs WebGL). You can still browse every Pocket in Pocket Viewer.'); return; }
   W.renderer = renderer;
   const lean = saveData();
   W.maxPR = Math.min(devicePixelRatio || 1, lean ? 1.25 : coarse() ? 1.5 : 2);
@@ -922,8 +922,8 @@ function fail(msg, reload) {
   try { closeSheet({ silent: true }); hideSuggest(); } catch {}
   const f = $('.wd-fail', W?.root || document); if (W) W.failed = true;
   if (!f) return;
-  f.innerHTML = `<div class="wd-panel wd-fail-panel"><img class="wd-fail-hero" src="/og-world.png" alt="" width="1200" height="630"><h2>Pocket World</h2><p class="wd-sub"></p><div class="wd-row">${reload ? '<button class="wd-btn" data-reload>Try again</button>' : ''}<a class="wd-btn alt" href="#/soil">Back to the almanac</a></div></div>`;
-  $('p', f).textContent = msg || 'This browser cannot run the 3D garden. You can still browse every Pocket in the almanac.';
+  f.innerHTML = `<div class="wd-panel wd-fail-panel"><img class="wd-fail-hero" src="/og-world.png" alt="" width="1200" height="630"><h2>Pocket World</h2><p class="wd-sub"></p><div class="wd-row">${reload ? '<button class="wd-btn" data-reload>Try again</button>' : ''}<a class="wd-btn alt" href="#/soil">Back to Pocket Viewer</a></div></div>`;
+  $('p', f).textContent = msg || 'This browser cannot run the 3D garden. You can still browse every Pocket in Pocket Viewer.';
   f.hidden = false;
   $('[data-reload]', f)?.addEventListener('click', () => location.reload());
   $('.wd-back', W?.root)?.addEventListener('click', () => W?.hooks?.close?.(), { once: true });
@@ -932,7 +932,7 @@ function fail(msg, reload) {
 function worldCaught(err) {
   if (!W || W.failed) return;
   try { console.warn('Pocket World', err); } catch {}
-  fail('Something went wrong in the garden. You can try again, or go back to the almanac.', true);
+  fail('Something went wrong in the garden. You can try again, or go back to Pocket Viewer.', true);
 }
 
 // ---------------- textures ----------------

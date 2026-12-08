@@ -1,4 +1,4 @@
-// Pocket Almanac: unofficial live viewer. No wallet, no sign-in.
+// Pocket Viewer: unofficial live viewer. No wallet, no sign-in.
 import { textures } from './textures.js';
 const IMG = 'https://api.pocketpad.io/img/pocket';
 const META = 'https://pocketpad.io/api/pocket';
@@ -279,7 +279,7 @@ function setMeme(on, id) {
   $('#title').textContent = 'Meme Maker'; $('#eyebrow').textContent = 'Layer ∞ · The group chat'; $('#tagline').textContent = 'Turn any Pocket into a meme. Real stats, a lot of jokes, zero sign-in. Pick a number or roll the dice.';
   document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.v === 'meme')));
   document.querySelector('meta[name=theme-color]').content = '#2a1433';
-  import('./meme.js').then((m) => m.openMeme({ byId: () => S.byId, traitNames: () => S.traitNames, atlas: () => ATLAS, stats: () => S.stats, stateAt: () => S.stateAt, decorate, night: () => S.night }, id));
+  import('./meme.js?v=20261209r1').then((m) => m.openMeme({ byId: () => S.byId, traitNames: () => S.traitNames, atlas: () => ATLAS, stats: () => S.stats, stateAt: () => S.stateAt, decorate, night: () => S.night }, id));
 }
 // Pocket Run (#/play or #/play/<id>) lives in game.js, loaded on first visit.
 let gameOn = false, gameMod = null;
@@ -313,7 +313,7 @@ function setWrapped(on, params) {
   wrappedFrom = location.hash; if (!wrappedOn) { const ae = document.activeElement; wrappedFocus = ae && ae !== document.body ? ae : null; } wrappedOn = true; el.hidden = false; document.body.classList.add('wr-on');
   for (const q of ['header.top', 'main', 'footer.foot']) { const n = document.querySelector(q); if (n) n.inert = true; }
   import('./wrapped.js').then((m) => { wrappedMod = m; if (!wrappedOn) return; m.openWrapped({ byId: () => S.byId, traitNames: () => S.traitNames, atlas: () => ATLAS, stateAt: () => S.stateAt, decorate, refresh: refreshOne, ready: () => stateP }, params, { close: wrappedClose }); })
-    .catch(() => { el.innerHTML = '<div class="wr-shell"><p style="color:#fff;font:600 16px var(--sans)">Could not load Pocket Wrapped. <a style="color:#ffd98a" href="#/soil">Back to the almanac</a></p></div>'; });
+    .catch(() => { el.innerHTML = '<div class="wr-shell"><p style="color:#fff;font:600 16px var(--sans)">Could not load Pocket Wrapped. <a style="color:#ffd98a" href="#/soil">Back to Pocket Viewer</a></p></div>'; });
 }
 // Pocket World (#/world, #/world/<id>, #/world/explore, #/world/random) lives in world.js (+ three.js), loaded on first visit.
 let worldOn = false, worldMod = null, wrappedBack = '';
@@ -365,19 +365,19 @@ function setWorld(on, params) {
       el.innerHTML = '<div class="wd-boot"><div class="wd-boot-card"><p class="wd-eye">Pocket World</p><p class="wd-boot-msg">Planting the garden…</p></div></div>';
     }
   }
-  import('./world.js?v=20261202t').then((m) => { worldMod = m; if (!worldOn) return; m.openWorld({ byId: () => S.byId, traitNames: () => S.traitNames, atlas: () => ATLAS, ready: () => stateP }, params, { close: () => { const id = params?.id; const p = id && S.byId.get(id); const view = (p && { seed: 'soil', plant: 'garden', reveal: 'heaven' }[p.seg]) || S.view; location.hash = p ? `#/${view}/${p.i}` : `#/${view}`; }, openDrawer: (id) => openDetail(id) }); })
-    .catch(() => { el.innerHTML = '<div class="wd-fail"><div class="wd-panel"><h2>Pocket World</h2><p class="wd-sub">Could not load Pocket World. Check your connection and try again.</p><div class="wd-row"><a class="wd-btn alt" href="#/soil">Back to the almanac</a></div></div></div>'; });
+  import('./world.js?v=20261209r1').then((m) => { worldMod = m; if (!worldOn) return; m.openWorld({ byId: () => S.byId, traitNames: () => S.traitNames, atlas: () => ATLAS, ready: () => stateP }, params, { close: () => { const id = params?.id; const p = id && S.byId.get(id); const view = (p && { seed: 'soil', plant: 'garden', reveal: 'heaven' }[p.seg]) || S.view; location.hash = p ? `#/${view}/${p.i}` : `#/${view}`; }, openDrawer: (id) => openDetail(id) }); })
+    .catch(() => { el.innerHTML = '<div class="wd-fail"><div class="wd-panel"><h2>Pocket World</h2><p class="wd-sub">Could not load Pocket World. Check your connection and try again.</p><div class="wd-row"><a class="wd-btn alt" href="#/soil">Back to Pocket Viewer</a></div></div></div>'; });
 }
 let worldWarm = false;
 function warmWorld() {
   if (worldWarm) return;
   worldWarm = true;
   try {
-    for (const href of ['/world.js?v=20261202t', '/vendor/three.module.min.js', '/world-data.js?v=20261202t']) {
+    for (const href of ['/world.js?v=20261209r1', '/vendor/three.module.min.js', '/world-data.js?v=20261202t']) {
       const l = document.createElement('link'); l.rel = 'modulepreload'; l.href = href; l.crossOrigin = 'anonymous'; document.head.appendChild(l);
     }
   } catch {}
-  import('./world.js?v=20261202t').then((m) => { worldMod = m; }).catch(() => { worldWarm = false; });
+  import('./world.js?v=20261209r1').then((m) => { worldMod = m; }).catch(() => { worldWarm = false; });
 }
 let bannerOn = false, bannerMod = null;
 function setBanner(on, id) {
@@ -400,8 +400,8 @@ function setBanner(on, id) {
   $('#tagline').textContent = 'A header and a profile picture for any Pocket, or for everything a wallet owns. Free, no sign-in.';
   document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', 'false'));
   document.querySelector('meta[name=theme-color]').content = '#1a110b';
-  import('./banner.js?v=20261208k').then((m) => { bannerMod = m; if (!bannerOn) return; m.openBanner({ byId: () => S.byId, traitNames: () => S.traitNames, atlas: () => ATLAS, decorate, night: () => S.night, refresh: refreshOne, ready: () => stateP, snapAt: () => S.snapAt }, id); })
-    .catch(() => { if (el) el.innerHTML = '<p class="bn-err">Could not load profile banners. <a href="#/soil">Back to the almanac</a></p>'; });
+  import('./banner.js?v=20261209r1').then((m) => { bannerMod = m; if (!bannerOn) return; m.openBanner({ byId: () => S.byId, traitNames: () => S.traitNames, atlas: () => ATLAS, decorate, night: () => S.night, refresh: refreshOne, ready: () => stateP, snapAt: () => S.snapAt }, id); })
+    .catch(() => { if (el) el.innerHTML = '<p class="bn-err">Could not load profile banners. <a href="#/soil">Back to Pocket Viewer</a></p>'; });
 }
 
 let mosaicOn = false, mosaicMod = null;
@@ -425,8 +425,8 @@ function setMosaic(on) {
   $('#tagline').textContent = 'Turn any picture into a mosaic of real Pockets, matched by colour. Zoom in and every dot is a Pocket.';
   document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', 'false'));
   document.querySelector('meta[name=theme-color]').content = '#1a110b';
-  import('./mosaic.js?v=20261208mo3').then((m) => { mosaicMod = m; if (!mosaicOn) return; m.openMosaic(); })
-    .catch(() => { if (el) el.innerHTML = '<p class="bn-err">Could not load the photo mosaic. <a href="#/soil">Back to the almanac</a></p>'; });
+  import('./mosaic.js?v=20261209r1').then((m) => { mosaicMod = m; if (!mosaicOn) return; m.openMosaic(); })
+    .catch(() => { if (el) el.innerHTML = '<p class="bn-err">Could not load the photo mosaic. <a href="#/soil">Back to Pocket Viewer</a></p>'; });
 }
 
 let walletReturn = ''; // the exact wallet card you left from, so closing a Pocket opened from a wallet lands back on that card
