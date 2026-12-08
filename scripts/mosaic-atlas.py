@@ -32,9 +32,9 @@ def fit(im):
 
 rows = -(-len(ids) // COLS)
 sheet = Image.new('RGBA', (COLS * T, rows * T), (0, 0, 0, 0))
-cov, rgb = [], []
+cov, rgb, stage = [], [], []
 for k, pid in enumerate(ids):
-    sg, (x, y, w, h, *_r) = cells[pid]
+    sg, (x, y, w, h, *_r) = cells[pid]; stage.append({'seed': 0, 'plant': 1, 'reveal': 2}[sg])
     sp = fit(sheets[sg].crop((x, y, x + w, y + h)))
     tile = Image.new('RGBA', (T, T), (0, 0, 0, 0)); tile.paste(sp, ((T - sp.width) // 2, (T - sp.height) // 2))
     sheet.paste(tile, ((k % COLS) * T, (k // COLS) * T))
@@ -42,5 +42,5 @@ for k, pid in enumerate(ids):
     c = float(al.mean()); m = (a[..., :3] * al[..., None]).sum((0, 1)) / max(al.sum(), 1e-6)
     cov.append(round(c * 255)); rgb.extend(int(round(v)) for v in m)
 sheet.save(os.path.join(OUT, 'tiles.webp'), lossless=True, quality=100, method=6)  # ~1.2 MB; every current browser reads WebP
-json.dump({'tile': T, 'cols': COLS, 'rows': rows, 'n': len(ids), 'ids': ids, 'cov': cov, 'rgb': rgb, 'v': man.get('v', '')}, open(os.path.join(OUT, 'tiles.json'), 'w'), separators=(',', ':'))
+json.dump({'tile': T, 'cols': COLS, 'rows': rows, 'n': len(ids), 'ids': ids, 'cov': cov, 'rgb': rgb, 'stage': stage, 'v': man.get('v', '')}, open(os.path.join(OUT, 'tiles.json'), 'w'), separators=(',', ':'))
 for f in sorted(os.listdir(OUT)): print(f, os.path.getsize(os.path.join(OUT, f)))

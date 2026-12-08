@@ -1,18 +1,18 @@
 // Pocket Mosaic: rebuild any picture out of the 2,500 real Pocket sprites, matched by colour.
 // 100% in the browser. The picture is never uploaded. Free: canvas, a worker and MediaRecorder only.
-import { T, rgb2lab, lab2rgb, plateSet } from './mosaic-match.js?v=20261208mo2';
-import { tileLabs, assignAll } from './mosaic-assign.js?v=20261208mo2';
+import { T, rgb2lab, lab2rgb } from './mosaic-match.js?v=20261208mo3';
+import { prep, assignAll } from './mosaic-assign.js?v=20261208mo3';
 
-const V = '20261208mo2';
+const V = '20261208mo3';
 const N = 2500; // every Pocket, once
 const $ = (s, el = document) => el.querySelector(s);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const BG = '#150d08';
+const BG = '#150d08', GROUT = '#100a06';
 
 let root = null, token = 0;
-let meta = null, atlas = null, loading = null, worker = null, workerBad = false, jobId = 0, pending = null, busy = false, fbTl = null;
+let meta = null, atlas = null, loading = null, worker = null, workerBad = false, jobId = 0, pending = null, busy = false, fbP = null;
 let img = null, imgName = 'photo'; // decoded source picture
-let opt = { shape: 'square', tint: 20, focus: 50, focusAuto: true };
+let opt = { shape: 'square', like: 65, zoom: 100, fx: 50, fy: 40, auto: true };
 let R = null;            // current result {cols, rows, tile, plate, rgb, plates, plateStyle, cellStyle, overview}
 let view = { z: 1, ox: 0, oy: 0, w: 0, h: 0, dpr: 1, fit: 1 };
 let dirty = false, raf = 0, hoverCell = -1, focusCell = null, ro = null, recording = false, lastVideoUrl = null;
@@ -28,7 +28,7 @@ function loadAssets() {
       new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('atlas')); i.src = '/mosaic/tiles.webp'; }),
     ]);
     meta = m; atlas = im;
-    try { worker = new Worker('/mosaic-worker.js?v=' + V, { type: 'module' }); worker.postMessage({ type: 'init', meta: { cov: m.cov, rgb: m.rgb } }); worker.onmessage = onWorker; worker.onerror = () => { workerBad = true; worker = null; if (pending) { const p = pending; pending = null; busy = false; runMatch(p); } }; }
+    try { worker = new Worker('/mosaic-worker.js?v=' + V, { type: 'module' }); worker.postMessage({ type: 'init', meta: { cov: m.cov, rgb: m.rgb, stage: m.stage } }); worker.onmessage = onWorker; worker.onerror = () => { workerBad = true; worker = null; if (pending) { const p = pending; pending = null; busy = false; runMatch(p); } }; }
     catch { workerBad = true; worker = null; }
   })();
   loading.catch(() => { loading = null; });
@@ -70,10 +70,14 @@ function paintShell() {
             <button type="button" data-v="header" aria-pressed="false">X header</button>
             <button type="button" data-v="original" aria-pressed="false">Original</button>
           </div></div>
-        <div class="ms-ctl ms-focus" id="msFocusRow" hidden><span class="ms-lab">Focus <output id="msFocusOut"></output></span>
-          <input type="range" id="msFocus" min="0" max="100" value="50" aria-label="Which part of the picture to keep"></div>
-        <div class="ms-ctl"><span class="ms-lab">Colour tint <output id="msTintOut">20%</output></span>
-          <input type="range" id="msTint" min="0" max="30" step="1" value="20" aria-label="Colour tint, zero to thirty percent"></div>
+        <div class="ms-ctl"><span class="ms-lab">Zoom <output id="msZoomOut">100%</output></span>
+          <input type="range" id="msZoom" min="100" max="300" step="5" value="100" aria-label="Zoom into the picture"></div>
+        <div class="ms-ctl" id="msFxRow" hidden><span class="ms-lab">Move left / right</span>
+          <input type="range" id="msFx" min="0" max="100" value="50" aria-label="Move the crop left or right"></div>
+        <div class="ms-ctl" id="msFyRow" hidden><span class="ms-lab">Move up / down</span>
+          <input type="range" id="msFy" min="0" max="100" value="40" aria-label="Move the crop up or down"></div>
+        <div class="ms-ctl"><span class="ms-lab">Likeness <output id="msLikeOut">65%</output></span>
+          <input type="range" id="msLike" min="0" max="100" step="1" value="65" aria-label="How closely the colours follow your picture"></div>
         <div class="ms-actions">
           <div class="ms-row"><select id="msSize" aria-label="Download size"></select><button type="button" class="ms-btn" id="msPng">Download PNG</button></div>
           <div class="ms-row"><button type="button" class="ms-btn ghost" id="msVideo">Zoom video</button><select id="msDir" aria-label="Zoom direction"><option value="out">Zoom out</option><option value="in">Zoom in</option></select></div>
@@ -98,8 +102,11 @@ function paintShell() {
     opt[seg.dataset.k] = b.dataset.v; setSizes();
     rebuild();
   }));
-  const rng = (id, key, out, fmt) => { const el = $(id); el.addEventListener('input', () => { opt[key] = Number(el.value); out(); if (key === 'tint') { if (R) { R.tint = opt.tint / 100; markOverview(); dirty = true; schedule(); } } else rebuildSoon(); }); };
-  rng('#msTint', 'tint', syncOut); rng('#msFocus', 'focus', () => { opt.focusAuto = false; syncOut(); });
+  const sl = (id, key, after) => { const el = $(id); el.addEventListener('input', () => { opt[key] = Number(el.value); after(); }); };
+  sl('#msLike', 'like', () => { syncOut(); dirty = true; schedule(); });
+  sl('#msZoom', 'zoom', () => { opt.auto = true; rebuildSoon(); });
+  sl('#msFx', 'fx', () => { opt.auto = false; rebuildSoon(); });
+  sl('#msFy', 'fy', () => { opt.auto = false; rebuildSoon(); });
   $('#msPng').addEventListener('click', downloadPng);
   $('#msVideo').addEventListener('click', makeVideo);
   const sh = $('#msShare'); if (navigator.canShare && navigator.share) { sh.hidden = false; sh.addEventListener('click', sharePng); }
@@ -107,16 +114,16 @@ function paintShell() {
   bindView();
   setSizes(); syncRanges();
 }
-function syncRanges() { $('#msTint').value = opt.tint; $('#msFocus').value = opt.focus; syncOut(); }
+function syncRanges() { $('#msLike').value = opt.like; $('#msZoom').value = opt.zoom; $('#msFx').value = opt.fx; $('#msFy').value = opt.fy; syncOut(); }
 function syncOut() {
-  $('#msTintOut').textContent = opt.tint + '%';
-  const fo = $('#msFocusOut'); if (fo) fo.textContent = img && needsFocus() ? (cropAxis() === 'y' ? (opt.focus < 34 ? 'top' : opt.focus > 66 ? 'bottom' : 'middle') : (opt.focus < 34 ? 'left' : opt.focus > 66 ? 'right' : 'centre')) : '';
+  $('#msLikeOut').textContent = opt.like + '%'; $('#msZoomOut').textContent = opt.zoom + '%';
+  if (img) { const s = cropSlack(); $('#msFxRow').hidden = !s.x; $('#msFyRow').hidden = !s.y; }
 }
 // Export sizes. The grid is fixed, so a size is just a whole number of pixels per tile.
 function sizeList() {
   const { cols, rows } = gridSize(), long = Math.max(cols, rows), mk = (px, label) => { const c = Math.max(2, Math.round(px / long)); return { v: String(px), w: cols * c, h: rows * c, cell: c, label: label || `${cols * c} × ${rows * c}` }; };
   if (opt.shape === 'square') return [mk(400, '400 × 400 · X profile'), mk(1000), mk(2000), mk(4000)];
-  if (opt.shape === 'header') return [{ v: 'x1500', w: 1500, h: 500, cell: 15, bars: true, label: '1500 × 500 · X header' }, mk(2000), mk(4000)];
+  if (opt.shape === 'header') return [{ v: 'x1500', w: 1500, h: 500, cell: 15, bars: true, label: '1500 × 500 · X header, framed' }, mk(2000), mk(4000)];
   return [mk(1000), mk(2000), mk(4000)];
 }
 function setSizes() {
@@ -137,7 +144,7 @@ async function takeFile(f) {
     let bmp;
     try { bmp = await createImageBitmap(f, { imageOrientation: 'from-image' }); } catch { bmp = await createImageBitmap(f); }
     img = bmp; imgName = (f.name || 'photo').replace(/\.[^.]+$/, '').replace(/[^\w-]+/g, '-').slice(0, 40) || 'photo';
-    focusCell = null; opt.focusAuto = true;
+    focusCell = null; opt.auto = true; opt.zoom = 100;
     $('#msDrop').classList.add('compact'); $('#msDrop .ms-drop-in b').textContent = 'Drop another picture to start over';
     $('#msStage').hidden = false;
     setSizes();
@@ -159,25 +166,24 @@ function gridSize() {
   return { cols: best[0], rows: best[1] };
 }
 function shapeRatio() { const g = gridSize(); return g.cols / g.rows; }
-function needsFocus() { return !!img && Math.abs(Math.log((img.width / img.height) / shapeRatio())) > 0.02; }
-function cropAxis() { if (!img) return 'y'; return img.width / img.height > shapeRatio() ? 'x' : 'y'; }
-function cropRect() {
-  const ratio = shapeRatio(), ir = img.width / img.height;
-  if (ir > ratio) { const w = img.height * ratio, x = (img.width - w) * opt.focus / 100; return { x, y: 0, w, h: img.height }; }
-  const h = img.width / ratio, y = (img.height - h) * opt.focus / 100; return { x: 0, y, w: img.width, h };
-}
-// Where to cut when the shape is narrower than the picture: the band with the most detail, leaning to the middle.
-function autoFocusPos() {
-  const ratio = shapeRatio(), ir = img.width / img.height, S = 96, wd = ir >= 1 ? S : Math.round(S * ir), ht = ir >= 1 ? Math.round(S / ir) : S;
+function baseWin() { const ratio = shapeRatio(), iw = img.width, ih = img.height; return iw / ih > ratio ? { w: ih * ratio, h: ih } : { w: iw, h: iw / ratio }; }
+function cropSlack() { const b = baseWin(), z = opt.zoom / 100; return { x: img.width - b.w / z > 2, y: img.height - b.h / z > 2 }; }
+function cropRect() { const b = baseWin(), z = opt.zoom / 100, w = b.w / z, h = b.h / z; return { x: (img.width - w) * opt.fx / 100, y: (img.height - h) * opt.fy / 100, w, h }; }
+// Where to put the crop: the window with the most detail, leaning to the upper middle (where faces sit).
+function autoCrop() {
+  const iw = img.width, ih = img.height, S = 96, k = S / Math.max(iw, ih), wd = Math.max(8, Math.round(iw * k)), ht = Math.max(8, Math.round(ih * k));
   const cv = document.createElement('canvas'); cv.width = wd; cv.height = ht; const cx = cv.getContext('2d', { willReadFrequently: true });
   cx.fillStyle = '#1d130d'; cx.fillRect(0, 0, wd, ht); cx.drawImage(img, 0, 0, wd, ht);
   const d = cx.getImageData(0, 0, wd, ht).data, lum = (x, y) => { const p = (y * wd + x) * 4; return d[p] * 0.3 + d[p + 1] * 0.59 + d[p + 2] * 0.11; };
-  const horiz = ir > ratio, len = horiz ? wd : ht, win = horiz ? ht * ratio : wd / ratio, e = new Float32Array(len);
-  for (let y = 1; y < ht - 1; y++) for (let x = 1; x < wd - 1; x++) e[horiz ? x : y] += Math.hypot(lum(x + 1, y) - lum(x - 1, y), lum(x, y + 1) - lum(x, y - 1));
-  let best = 50, bs = -1; const span = len - win;
-  for (let f = 0; f <= 100; f += 2) {
-    const a = Math.round(span * f / 100), b = Math.round(a + win); let sum = 0; for (let i = a; i < b && i < len; i++) sum += e[i];
-    const mid = (a + win / 2) / len, sc = sum * Math.max(0.05, 1 - 1.3 * Math.abs(mid - (horiz ? 0.5 : 0.37))); if (sc > bs) { bs = sc; best = f; }
+  const I = new Float64Array((wd + 1) * (ht + 1));
+  for (let y = 0; y < ht; y++) { let row = 0; for (let x = 0; x < wd; x++) { const e = (x > 0 && y > 0 && x < wd - 1 && y < ht - 1) ? Math.hypot(lum(x + 1, y) - lum(x - 1, y), lum(x, y + 1) - lum(x, y - 1)) : 0; row += e; I[(y + 1) * (wd + 1) + x + 1] = I[y * (wd + 1) + x + 1] + row; } }
+  const b = baseWin(), z = opt.zoom / 100, ww = (b.w / z) * k, hh = (b.h / z) * k;
+  let best = [50, 40], bs = -1;
+  for (let fy = 0; fy <= 100; fy += 4) for (let fx = 0; fx <= 100; fx += 4) {
+    const x0 = Math.round((wd - ww) * fx / 100), y0 = Math.round((ht - hh) * fy / 100), x1 = Math.min(wd, Math.round(x0 + ww)), y1 = Math.min(ht, Math.round(y0 + hh));
+    const sum = I[y1 * (wd + 1) + x1] - I[y0 * (wd + 1) + x1] - I[y1 * (wd + 1) + x0] + I[y0 * (wd + 1) + x0];
+    const mx = (x0 + ww / 2) / wd, my = (y0 + hh / 2) / ht, dist = Math.hypot(mx - 0.5, (my - 0.4) * 1.2);
+    const sc = sum * Math.max(0.05, 1 - 1.3 * dist); if (sc > bs) { bs = sc; best = [fx, fy]; }
   }
   return best;
 }
@@ -217,10 +223,15 @@ function rebuildSoon() { clearTimeout(tmr); tmr = setTimeout(() => rebuild(), 16
 async function rebuild(first) {
   if (!img || !meta) return;
   const { cols, rows } = gridSize();
-  if (opt.focusAuto && needsFocus()) { opt.focus = autoFocusPos(); $('#msFocus').value = opt.focus; }
-  syncOut(); $('#msFocusRow').hidden = !needsFocus();
+  if (opt.auto) { const [fx, fy] = autoCrop(); opt.fx = fx; opt.fy = fy; $('#msFx').value = fx; $('#msFy').value = fy; }
+  syncOut();
   const rgbF = sampleCells(cols, rows), adj = toLab(rgbF, cols * rows), w = importance(adj.lab, cols, rows);
-  runMatch({ cols, rows, lab: adj.lab, w, rgb: adj.rgb, shape: opt.shape, first: !!first });
+  runMatch({ cols, rows, lab: adj.lab, rgb: adj.rgb, w, photo: photoCanvas(), shape: opt.shape, first: !!first });
+}
+// the cropped picture itself, laid softly over the mosaic for fine detail (eyes, outlines)
+function photoCanvas() {
+  const cr = cropRect(), k = Math.min(1, 1400 / Math.max(cr.w, cr.h)), cv = document.createElement('canvas'); cv.width = Math.max(2, Math.round(cr.w * k)); cv.height = Math.max(2, Math.round(cr.h * k));
+  const cx = cv.getContext('2d'); cx.fillStyle = '#1d130d'; cx.fillRect(0, 0, cv.width, cv.height); cx.imageSmoothingQuality = 'high'; cx.drawImage(img, cr.x, cr.y, cr.w, cr.h, 0, 0, cv.width, cv.height); return cv;
 }
 // How much each cell matters for the likeness: edges (where the face and outline live) and the middle of the picture count more.
 function importance(lab, cols, rows) {
@@ -235,7 +246,7 @@ function importance(lab, cols, rows) {
   for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
     let e = 0, m = 0; for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) { const rr = clamp(r + dr, 0, rows - 1), cc = clamp(c + dc, 0, cols - 1); e += g[rr * cols + cc]; m++; }
     e = Math.min(1, (e / m) / (mx * 0.45));
-    const dx = (c + 0.5) / cols - 0.5, dy = (r + 0.5) / rows - 0.5, centre = Math.exp(-(dx * dx / (0.18 * 0.18) + dy * dy / (0.18 * 0.18)) / 2) ;
+    const dx = (c + 0.5) / cols - 0.5, dy = (r + 0.5) / rows - 0.5, centre = Math.exp(-(dx * dx + dy * dy) / (2 * 0.18 * 0.18));
     w[r * cols + c] = 1 + 1.6 * e + 0.7 * centre;
   }
   return w;
@@ -243,65 +254,52 @@ function importance(lab, cols, rows) {
 function runMatch(job) {
   if (busy) { pending = job; return; }
   busy = true; $('#msBusy').hidden = false; job.id = ++jobId; job.tok = token; job.t0 = performance.now();
-  if (worker && !workerBad) { current = job; worker.postMessage({ type: 'match', id: job.id, lab: job.lab.slice(), w: job.w.slice(), n: job.cols * job.rows }); return; }
-  setTimeout(() => {
-    fbTl = fbTl || tileLabs(meta, plateSet());
-    const r = assignAll(fbTl, job.lab, job.w, job.cols * job.rows); current = job; finish(job, r.tile, r.plate);
-  }, 20);
+  const tgt = new Float32Array(job.rgb.length); for (let i = 0; i < tgt.length; i++) tgt[i] = job.rgb[i];
+  if (worker && !workerBad) { current = job; worker.postMessage({ type: 'match', id: job.id, tgt, w: job.w.slice(), cols: job.cols, rows: job.rows }, [tgt.buffer]); return; }
+  setTimeout(() => { fbP = fbP || prep(meta); const r = assignAll(fbP, tgt, job.w, job.cols, job.rows); current = job; done(job, r); }, 20);
 }
 let current = null;
-function onWorker(e) { const m = e.data; if (m.type === 'done' && current && m.id === current.id) finish(current, m.tile, m.plate); }
-function finish(job, tile, plate) {
-  busy = false; window.__mosaicMatchMs = Math.round(performance.now() - job.t0);
+function onWorker(e) { const m = e.data; if (m.type === 'done' && current && m.id === current.id) done(current, m); }
+function done(job, r) {
+  busy = false; window.__mosaicMatchMs = Math.round(performance.now() - job.t0); window.__mosaicTimes = r.t || null;
   if (job.tok !== token || !root) return;
-  const plates = plateSet();
-  R = { cols: job.cols, rows: job.rows, tile, plate, rgb: job.rgb, plates, plateStyle: plates.map((p) => `rgb(${p[0]},${p[1]},${p[2]})`), tint: opt.tint / 100, overview: null, ovDirty: true, shape: job.shape };
-  R.cellStyle = new Array(job.cols * job.rows); for (let i = 0; i < R.cellStyle.length; i++) R.cellStyle[i] = `rgb(${job.rgb[i * 3]},${job.rgb[i * 3 + 1]},${job.rgb[i * 3 + 2]})`;
-  layout(job.first || !view.w); markOverview(); dirty = true; schedule();
+  const n = job.cols * job.rows, bgStyle = new Array(n), tgtStyle = new Array(n);
+  for (let i = 0; i < n; i++) { bgStyle[i] = `rgb(${r.bg[i * 3]},${r.bg[i * 3 + 1]},${r.bg[i * 3 + 2]})`; tgtStyle[i] = `rgb(${job.rgb[i * 3]},${job.rgb[i * 3 + 1]},${job.rgb[i * 3 + 2]})`; }
+  R = { cols: job.cols, rows: job.rows, tile: r.tile, bg: r.bg, tone: r.tone, rgb: job.rgb, bgStyle, tgtStyle, photo: job.photo, shape: job.shape };
+  layout(job.first || !view.w); dirty = true; schedule();
   if (pending) { const p = pending; pending = null; runMatch(p); } else $('#msBusy').hidden = true;
 }
 
 // ------------------------------------------------------------------------------------------------ painting
-// Draw the cells that are visible. cell = pixels per cell, (ox, oy) = where cell (0,0) starts.
-function paint(ctx, R, cell, ox, oy, W, H, bg = BG) {
-  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
-  const { cols, rows, tile, plate, plateStyle } = R, tc = meta.cols;
+// Draw the tiles that are visible: dark grout, a rounded backdrop per tile, the real sprite, a touch of the picture's colour,
+// then the picture itself very softly over everything. cell = pixels per tile, (ox, oy) = where tile (0,0) starts.
+function rr(ctx, x, y, w, h, r) {
+  if (r <= 0.5) { ctx.beginPath(); ctx.rect(x, y, w, h); return; }
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+const fadeFor = (cell, dpr) => clamp(1 - (cell / dpr - 30) / 150, 0.3, 1);   // photo veil thins out as you zoom in on single Pockets
+function paint(ctx, R, cell, ox, oy, W, H, o = {}) {
+  const like = opt.like / 100, fade = o.fade ?? 1, { cols, rows, tile, bg, tone, bgStyle, tgtStyle } = R, tc = meta.cols;
+  ctx.fillStyle = BG; ctx.fillRect(0, 0, W, H);
+  const mx0 = ox, my0 = oy, mw = cols * cell, mh = rows * cell;
+  ctx.fillStyle = GROUT; ctx.fillRect(mx0, my0, mw, mh);
+  const gap = cell >= 9 ? Math.max(1, Math.round(cell * 0.045)) : 0, rad = cell >= 12 ? cell * 0.14 : 0;
   const c0 = clamp(Math.floor(-ox / cell), 0, cols), c1 = clamp(Math.ceil((W - ox) / cell), 0, cols), r0 = clamp(Math.floor(-oy / cell), 0, rows), r1 = clamp(Math.ceil((H - oy) / cell), 0, rows);
   ctx.imageSmoothingEnabled = cell < T * 0.98; ctx.imageSmoothingQuality = 'high';
-  const xs = new Int32Array(c1 - c0 + 1); for (let c = c0; c <= c1; c++) xs[c - c0] = Math.round(ox + c * cell);
-  let last = -1;
   for (let r = r0; r < r1; r++) {
-    const y0 = Math.round(oy + r * cell), y1 = Math.round(oy + (r + 1) * cell), h = y1 - y0;
+    const y0 = Math.round(oy + r * cell), y1 = Math.round(oy + (r + 1) * cell);
     for (let c = c0; c < c1; c++) {
-      const i = r * cols + c, x0 = xs[c - c0], w = xs[c - c0 + 1] - x0, k = tile[i], p = plate[i];
-      if (p !== last) { ctx.fillStyle = plateStyle[p]; last = p; }
-      ctx.fillRect(x0, y0, w, h);
-      ctx.drawImage(atlas, (k % tc) * T, ((k / tc) | 0) * T, T, T, x0, y0, w, h);
+      const i = r * cols + c, x0 = Math.round(ox + c * cell), x1 = Math.round(ox + (c + 1) * cell), k = tile[i], g2 = gap / 2;
+      ctx.fillStyle = bgStyle[i]; rr(ctx, x0 + g2, y0 + g2, x1 - x0 - gap, y1 - y0 - gap, rad); ctx.fill();
+      ctx.drawImage(atlas, (k % tc) * T, ((k / tc) | 0) * T, T, T, x0, y0, x1 - x0, y1 - y0);
+      const a = tone[i] / 255 * like * 0.8;
+      if (a > 0.015) { ctx.globalAlpha = a; ctx.fillStyle = tgtStyle[i]; rr(ctx, x0 + g2, y0 + g2, x1 - x0 - gap, y1 - y0 - gap, rad); ctx.fill(); ctx.globalAlpha = 1; }
     }
   }
-  if (R.tint > 0) {
-    ctx.globalAlpha = R.tint;
-    for (let r = r0; r < r1; r++) {
-      const y0 = Math.round(oy + r * cell), h = Math.round(oy + (r + 1) * cell) - y0;
-      for (let c = c0; c < c1; c++) { const x0 = xs[c - c0]; ctx.fillStyle = R.cellStyle[r * cols + c]; ctx.fillRect(x0, y0, xs[c - c0 + 1] - x0, h); }
-    }
-    ctx.globalAlpha = 1;
-  }
+  const pa = like * 0.36 * fade;
+  if (pa > 0.01 && R.photo) { ctx.save(); ctx.beginPath(); ctx.rect(Math.max(0, mx0), Math.max(0, my0), Math.min(W, mw), Math.min(H, mh)); ctx.clip(); ctx.globalAlpha = pa; ctx.imageSmoothingEnabled = true; ctx.drawImage(R.photo, mx0, my0, mw, mh); ctx.restore(); ctx.globalAlpha = 1; }
 }
-function markOverview() { if (R) { R.ovDirty = true; R.overview = null; } }
-function overviewCell() { return clamp(Math.floor(3000 / Math.max(R.cols, R.rows)), 8, 32); }
-function getOverview() {
-  if (R.overview && !R.ovDirty) return R.overview;
-  const c = overviewCell(), cv = document.createElement('canvas'); cv.width = R.cols * c; cv.height = R.rows * c;
-  paint(cv.getContext('2d'), R, c, 0, 0, cv.width, cv.height); R.overview = cv; R.ovDirty = false; return cv;
-}
-// one frame onto any canvas context: cell px size + offset; uses the prebuilt overview while tiles are small
-function paintFrame(ctx, cell, ox, oy, W, H) {
-  if (cell <= overviewCell() * 0.95) {
-    const ov = getOverview(); ctx.fillStyle = BG; ctx.fillRect(0, 0, W, H); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(ov, ox, oy, R.cols * cell, R.rows * cell);
-  } else paint(ctx, R, cell, ox, oy, W, H);
-}
+const paintFrame = paint;
 
 // ------------------------------------------------------------------------------------------------ viewer (zoom + pan)
 function layout(reset) {
@@ -362,17 +360,32 @@ function hover(x, y, e, force) {
   hoverCell = i; chip.textContent = 'Pocket #' + meta.ids[R.tile[i]]; chip.hidden = false;
   chip.style.left = clamp(x + 14, 6, view.w - 110) + 'px'; chip.style.top = clamp(y + 14, 6, view.h - 34) + 'px';
 }
-function schedule() { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; if (!dirty || !R) return; dirty = false; const cv = $('#msView'); if (!cv) return; const ctx = cv.getContext('2d'); const d = view.dpr; paintFrame(ctx, view.fit * view.z * d, view.ox * d, view.oy * d, cv.width, cv.height); if (view.z > 1.01) $('#msHint').textContent = 'Double-tap or press Fit to zoom back out.'; else $('#msHint').textContent = 'Scroll or pinch to zoom in until every dot is a Pocket. Drag to move around.'; }); }
+function schedule() { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; if (!dirty || !R) return; dirty = false; const cv = $('#msView'); if (!cv) return; const ctx = cv.getContext('2d'); const d = view.dpr; paint(ctx, R, view.fit * view.z * d, view.ox * d, view.oy * d, cv.width, cv.height, { fade: fadeFor(view.fit * view.z * d, d) }); if (view.z > 1.01) $('#msHint').textContent = 'Double-tap or press Fit to zoom back out.'; else $('#msHint').textContent = 'Scroll or pinch to zoom in until every dot is a Pocket. Drag to move around.'; }); }
 
 // ------------------------------------------------------------------------------------------------ export
 function exportDims() {
   const o = sizeList().find((x) => x.v === $('#msSize').value) || sizeList()[2] || sizeList()[0];
-  if (o.bars) { const cell = o.w / R.cols, mh = R.rows * cell; return { w: o.w, h: o.h, cell, ox: 0, oy: (o.h - mh) / 2, tag: '1500x500' }; }   // whole mosaic kept, plain bars above and below
-  return { w: o.w, h: o.h, cell: o.cell, ox: 0, oy: 0, tag: `${o.w}x${o.h}` };
+  return { w: o.w, h: o.h, cell: o.cell, tag: o.bars ? '1500x500' : `${o.w}x${o.h}`, frame: !!o.bars };
+}
+// X header (3:1) cannot hold exactly 2,500 square tiles, so the whole 4:1 mosaic sits framed on a soft glow of its own colours.
+function paintFramed(ctx, W, H) {
+  const m = 46, cell = (W - 2 * m) / R.cols, mh = R.rows * cell, ox = m, oy = (H - mh) / 2;
+  const s1 = document.createElement('canvas'); s1.width = Math.max(4, R.cols >> 2); s1.height = Math.max(2, R.rows >> 2); const x1 = s1.getContext('2d');
+  const s0 = document.createElement('canvas'); s0.width = R.cols; s0.height = R.rows; const x0 = s0.getContext('2d'), id = x0.createImageData(R.cols, R.rows);
+  for (let i = 0; i < R.cols * R.rows; i++) { id.data[i * 4] = R.rgb[i * 3]; id.data[i * 4 + 1] = R.rgb[i * 3 + 1]; id.data[i * 4 + 2] = R.rgb[i * 3 + 2]; id.data[i * 4 + 3] = 255; }
+  x0.putImageData(id, 0, 0); x1.imageSmoothingQuality = 'high'; x1.drawImage(s0, 0, 0, s1.width, s1.height);
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(s1, 0, 0, W, H);
+  ctx.fillStyle = 'rgba(14,8,5,.5)'; ctx.fillRect(0, 0, W, H);
+  const g = ctx.createRadialGradient(W / 2, H / 2, H * 0.2, W / 2, H / 2, W * 0.62); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.55)'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = 34; ctx.shadowOffsetY = 8; ctx.fillStyle = GROUT; rr(ctx, ox, oy, R.cols * cell, mh, 10); ctx.fill(); ctx.restore();
+  ctx.save(); rr(ctx, ox, oy, R.cols * cell, mh, 10); ctx.clip();
+  const c2 = document.createElement('canvas'); c2.width = Math.ceil(R.cols * cell); c2.height = Math.ceil(mh); paint(c2.getContext('2d'), R, cell, 0, 0, c2.width, c2.height, { fade: 1 });
+  ctx.drawImage(c2, ox, oy); ctx.restore();
+  ctx.strokeStyle = 'rgba(243,230,207,.16)'; ctx.lineWidth = 1; rr(ctx, ox + 0.5, oy + 0.5, R.cols * cell - 1, mh - 1, 10); ctx.stroke();
 }
 function renderPng() {
-  const d = exportDims(), cv = document.createElement('canvas'); cv.width = d.w; cv.height = d.h;
-  paint(cv.getContext('2d'), R, d.cell, d.ox, d.oy, d.w, d.h);
+  const d = exportDims(), cv = document.createElement('canvas'); cv.width = d.w; cv.height = d.h; const ctx = cv.getContext('2d');
+  if (d.frame) paintFramed(ctx, d.w, d.h); else paint(ctx, R, d.cell, 0, 0, d.w, d.h, { fade: 1 });
   return new Promise((res) => cv.toBlob(res, 'image/png'));
 }
 const stamp = () => `pocket-mosaic-${imgName}`;
@@ -406,7 +419,7 @@ function zoomRig(rev) {
     const cx = fx + (mx - fx) * s, cy = fy + (my - fy) * s;
     let ox = W / 2 - cx * cell, oy = H / 2 - cy * cell;
     const mw = R.cols * cell, mh = R.rows * cell; if (mw <= W) ox = (W - mw) / 2; else ox = clamp(ox, W - mw, 0); if (mh <= H) oy = (H - mh) / 2; else oy = clamp(oy, H - mh, 0);
-    paintFrame(ctx, cell, ox, oy, W, H);
+    paint(ctx, R, cell, ox, oy, W, H, { fade: fadeFor(cell, 1) });
   };
   return { W, H, DUR, rev, frame };
 }

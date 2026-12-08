@@ -15,12 +15,3 @@ export function lab2rgb(L, a, b, o = [0, 0, 0]) {
   const X = fi(x) * 0.95047, Y = fi(y), Z = fi(z) * 1.08883;
   o[0] = enc(3.2404542 * X - 1.5371385 * Y - 0.4985314 * Z); o[1] = enc(-0.969266 * X + 1.8760108 * Y + 0.041556 * Z); o[2] = enc(0.0556434 * X - 0.2040259 * Y + 1.0572252 * Z); return o;
 }
-
-// Backdrops a sprite can sit on. "Colour" gives a warm grey ramp plus muted hues, so any picture's tones and colours are reachable
-// while the Pocket itself still carries the likeness.
-export function plateSet() {
-  const out = [];
-  for (const L of [2, 14, 28, 44, 60, 76, 88, 95]) out.push(lab2rgb(L, 2, L < 20 ? 6 : 7));
-  for (const L of [34, 56, 76]) for (let h = 0; h < 360; h += 30) { const t = h * Math.PI / 180; out.push(lab2rgb(L, 30 * Math.cos(t), 30 * Math.sin(t))); }
-  return out;
-}
