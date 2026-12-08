@@ -401,7 +401,7 @@ function setBanner(on, id) {
   $('#tagline').textContent = 'A header and a profile picture for any Pocket, or for everything a wallet owns. Free, no sign-in.';
   document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', 'false'));
   document.querySelector('meta[name=theme-color]').content = '#1a110b';
-  import('./banner.js?v=20261208e').then((m) => { bannerMod = m; if (!bannerOn) return; m.openBanner({ byId: () => S.byId, traitNames: () => S.traitNames, atlas: () => ATLAS, decorate, night: () => S.night, refresh: refreshOne, ready: () => stateP, snapAt: () => S.snapAt }, id); })
+  import('./banner.js?v=20261208f').then((m) => { bannerMod = m; if (!bannerOn) return; m.openBanner({ byId: () => S.byId, traitNames: () => S.traitNames, atlas: () => ATLAS, decorate, night: () => S.night, refresh: refreshOne, ready: () => stateP, snapAt: () => S.snapAt }, id); })
     .catch(() => { if (el) el.innerHTML = '<p class="bn-err">Could not load profile banners. <a href="#/soil">Back to the almanac</a></p>'; });
 }
 
