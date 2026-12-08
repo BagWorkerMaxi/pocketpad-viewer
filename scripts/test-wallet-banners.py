@@ -17,6 +17,7 @@ RAR = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'One of One']
 DEAD = '0x000000000000000000000000000000000000dEaD'
 SOLANA = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU'
 CAP = 100  # wallet banner cap (was 30)
+WALLET_INFO = re.compile(r'0x[0-9a-f]{2,}…|\b\d[\d,]*\s+(Pockets?|Plants?|Seeds?|Spirits?)\b|showing the best', re.I)
 SHORT = re.compile(r'^0x[0-9a-f]{4}…[0-9a-f]{4}$')
 WATER = re.compile(r"\b\d+\s*h\s*\d+\s*m\b|time left|thirsty|clock|countdown|watering", re.I)
 MARK = re.compile(r"almanac|pocket[ -]?pad|pocket[ -]?viewer|vercel|https?:|www\.|\.app\b|\.io\b|watermark", re.I)
@@ -95,9 +96,9 @@ async def main():
             ih, ip = Image.open(hp), Image.open(pp)
             ok(f'{key} ({total}): exact PNG sizes', d['header']['w'] == 1500 and d['header']['h'] == 500 and d['pfp']['w'] == 400 and d['pfp']['h'] == 400 and ih.size == (1500, 500) and ip.size == (400, 400) and ih.format == 'PNG', header=ih.size, pfp=ip.size)
             ok(f'{key} ({total}): mode and count', d['mode'] == 'wallet' and d['total'] == total, total=d['total'], expect=total)
-            ok(f'{key} ({total}): shortened wallet like 0x1234…abcd', bool(SHORT.match(d['short'])) and d['short'] in d['drawn'], short=d['short'])
-            label = '1 Pocket' if total == 1 else f'{total} Pockets'
-            ok(f'{key} ({total}): count text "{label}"', label in d['drawn'], drawn=d['drawn'][:6])
+            drawn = d.get('drawn') or []
+            winfo = [t for t in drawn if WALLET_INFO.search(t)]
+            ok(f'{key} ({total}): no wallet address, Pocket count or stage split drawn on the images', not winfo, drawn=drawn[:8], hits=winfo)
             ok(f'{key} ({total}): only this wallet\'s Pockets are shown', all(i in mine for i in d['shown']) and len(set(d['shown'])) == len(d['shown']), shown=d['shown'][:8])
             exp_shown = min(total, CAP)
             ok(f'{key} ({total}): shows {exp_shown}, "+N more" only past {CAP}', d['shownN'] == exp_shown and d['more'] == max(0, total - CAP) and (any(re.fullmatch(r'\+\d[\d,]* more', t) for t in d['drawn']) == (total > CAP)), shownN=d['shownN'], more=d['more'])
@@ -109,7 +110,7 @@ async def main():
             if lay == 'dense' and exp_shown >= 90:
                 g = d.get('grid') or {}
                 # with the bottom-left rows kept clear of the profile-photo circle, 100 tiles need 6 rows (20 columns on the full rows)
-                ok(f'{key} ({total}): dense grid 20 columns on the full rows, 5-6 rows, cells near 60px', g.get('cols') == 20 and g.get('rows') in (5, 6) and 58 <= g.get('cell', 0) <= 72, grid=g)
+                ok(f'{key} ({total}): dense grid of 16-20 columns on the full rows, 5-6 rows, cells about 70px', 16 <= g.get('cols') <= 20 and g.get('rows') in (5, 6) and 64 <= g.get('cell', 0) <= 76, grid=g)
             # best first: rarity desc (then stage), so no shown Pocket may be rarer-ranked below one that was left out
             shown_r = [RAR.index(rar.get(i, 'Common')) for i in d['shown']]
             if total > CAP:
@@ -137,6 +138,8 @@ async def main():
                     s = await page.evaluate('() => window.__bannerExport()')
                     save_png(s['header']['url'], OUT / f'{key}-{total}-header-{sty}.png'); save_png(s['pfp']['url'], OUT / f'{key}-{total}-pfp-{sty}.png')
                     ok(f'many: {sty} style works', s['style'] == sty and s['header']['w'] == 1500 and s['pfp']['w'] == 400)
+                    sw = [t for t in (s.get('drawn') or []) if WALLET_INFO.search(t)]
+                    ok(f'many: {sty} style has no wallet address, count or stage split on the images', not sw, drawn=s.get('drawn'), hits=sw)
             if key == 'few':
                 # mixed-case input through the form works too
                 await page.fill('.bn-go input', '0x' + addr[2:].upper())

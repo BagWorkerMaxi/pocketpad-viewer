@@ -48,7 +48,8 @@ const DENSE_FROM = 30; // above this the text moves into a top band so the grid 
 const GUIDE = { cx: 207.75, cy: 486.65, r: 167.25 };
 const SAFE_MARGIN = 12;
 const SAFE_L = 120, SAFE_R = 1380;
-const DENSE_TOP = 118, DENSE_BOTTOM = 488;
+const FEW_X0 = 560, FEW_X1 = 1380; // 1-6: centred in the space right of the profile-photo zone
+const GRID_TOP = 20, GRID_BOTTOM = 488; // grids (7+) start near the top now that the top text line is gone
 const ADDR_RE = /^0x[0-9a-fA-F]{40}$/;
 const shortAddr = (a) => a.slice(0, 6) + '…' + a.slice(-4);
 const plural = (n, one, many) => `${n.toLocaleString('en-US')} ${n === 1 ? one : (many || one + 's')}`;
@@ -365,41 +366,24 @@ function drawWalletHeader(x, Wd, st) {
 
   const n = Wd.shown.length;
   lastGrid = null;
-  // Text column: top-left, clear of the profile photo and the side crop.
-  const left = SIDE, top = Wd.more > 0 ? 92 : 112; // with the "+N more" pill the block sits higher so it clears the photo circle
-  if (!(n > DENSE_FROM)) {
-  x.textAlign = 'left';
-  x.fillStyle = st.muted; x.font = font('sans', 600, 28);
-  x.fillText(Wd.short, left, top); drawnText.push(Wd.short);
-  x.fillStyle = st.ink;
-  const head = plural(Wd.total, 'Pocket');
-  x.font = font('serif', 600, 76);
-  x.fillText(head, left, top + 92); drawnText.push(head);
-  const meta = countsLine(Wd.counts);
-  x.fillStyle = st.muted;
-  const mt = fitText(x, meta, 'sans', 500, 28, 18, 470);
-  x.fillText(mt, left, top + 150); drawnText.push(mt);
-
+  // No wallet info on the exported image (no shortened address, no Pocket count, no stage split).
+  // Only the "+N more" pill for wallets above the cap stays, in the top-right corner.
   if (Wd.more > 0) {
-    // "+N more" pill under the text, clear of the photo circle (which starts near y=312 at x≈210).
     const label = `+${Wd.more.toLocaleString('en-US')} more`;
     x.font = font('sans', 700, 24);
-    const tw = x.measureText(label).width, pw = tw + 36, ph = 44, px = left, py = top + 166;
+    const tw = x.measureText(label).width, pw = tw + 36, ph = 44, px = SAFE_R - pw, py = 22;
     x.fillStyle = st.line; x.beginPath(); x.roundRect(px, py, pw, ph, 22); x.fill();
     x.strokeStyle = st.faint; x.globalAlpha = 0.5; x.lineWidth = 1.5; x.stroke(); x.globalAlpha = 1;
-    x.fillStyle = st.accent; x.fillText(label, px + 18, py + 30); drawnText.push(label);
-    x.font = font('sans', 500, 20); x.fillStyle = st.faint;
-    const sub = `Showing the best ${n}`; x.fillText(sub, px + pw + 16, py + 29); drawnText.push(sub);
-  }
-
+    x.fillStyle = st.accent; x.textAlign = 'left'; x.fillText(label, px + 18, py + 30); drawnText.push(label);
   }
 
   const dense = n > DENSE_FROM;
-  if (dense) drawWalletTopBand(x, Wd, st);
 
   // Art area: right of the text (up to 30), or a wide band under the text (dense). Always inside the safe
   // area (side crops, profile-photo circle).
-  const ax0 = dense ? SAFE_L : (n <= 6 ? 660 : 600), ax1 = dense ? SAFE_R : 1360, ay0 = dense ? DENSE_TOP : 40, ay1 = dense ? DENSE_BOTTOM : 460;
+  // Grids (7+) use the whole safe area, including the space the removed text used to take.
+  const gridTop = Wd.more > 0 ? 80 : GRID_TOP;
+  const ax0 = n <= 6 ? FEW_X0 : SAFE_L, ax1 = n <= 6 ? FEW_X1 : SAFE_R, ay0 = n <= 6 ? 40 : gridTop, ay1 = n <= 6 ? 460 : GRID_BOTTOM;
   const aw = ax1 - ax0, ah = ay1 - ay0;
   tileRects = [];
   if (n <= 6) {
@@ -422,7 +406,7 @@ function drawWalletHeader(x, Wd, st) {
     });
   } else {
     // More: a neat grid of sprites on soft tiles, no labels (they would be too small to read).
-    const slots = safeGrid(n, ax0, ay0, ax1, ay1, dense ? 110 : 150);
+    const slots = safeGrid(n, ax0, ay0, ax1, ay1);
     lastGrid = { dense, cols: slots.cols, rows: slots.rows, cell: Math.round((slots.cell || 0) * 10) / 10, tiles: slots.length, rowCounts: slots.rowCounts };
     const pad = Math.max(5, (slots.cell || 60) * 0.07);
     Wd.shown.forEach((I, i) => {
@@ -445,7 +429,7 @@ function drawWalletPfp(x, Wd, st) {
   x.fillRect(0, 0, PW, PH);
   // Collage stays inside the circle X crops to.
   const n = Math.min(Wd.shown.length, 9); // small collage: the best nine, so each stays readable
-  const box = 276, bx = (PW - box) / 2, by0 = 40;
+  const box = 312, bx = (PW - box) / 2, by0 = (PH - box) / 2; // no count label any more: collage centred and a bit bigger
   const g = n === 1 ? { rows: 1, cols: 1, cell: box } : n === 2 ? { rows: 1, cols: 2, cell: box / 2 } : gridFor(n, box, box);
   const side = Math.min(g.cell, box);
   const slots = rowSlots(n, { rows: g.rows, cols: g.cols, cell: side }, bx, by0, box, box);
@@ -453,13 +437,10 @@ function drawWalletPfp(x, Wd, st) {
     const I = Wd.shown[i], sl = slots[i];
     if (n > 1) { x.fillStyle = st.line; x.globalAlpha = 0.5; x.beginPath(); x.roundRect(sl.x + 3, sl.y + 3, sl.s - 6, sl.s - 6, 12); x.fill(); x.globalAlpha = 1; }
     if (I.sprite) {
-      if (n === 1) pocket(x, I, 200, 300, 230, { shadow: true, shadowCol: 'rgba(0,0,0,.3)', maxW: 230 });
+      if (n === 1) pocket(x, I, 200, 326, 276, { shadow: true, shadowCol: 'rgba(0,0,0,.3)', maxW: 276 });
       else pocket(x, I, sl.x + sl.s / 2, sl.y + sl.s - 6, sl.s - 14, { shadow: false, maxW: sl.s - 14 });
     }
   }
-  x.fillStyle = st.muted; x.font = font('sans', 600, 22); x.textAlign = 'center';
-  const label = plural(Wd.total, 'Pocket');
-  x.fillText(label, 200, 364); drawnText.push(label);
   x.restore();
 }
 
