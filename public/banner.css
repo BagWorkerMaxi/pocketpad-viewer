@@ -85,3 +85,12 @@ body.bn-on .hero .tagline{max-width:46rem}
 .bn-empty{padding:22px 24px;border-radius:16px;background:var(--chip);border:1px solid var(--chipline);max-width:46rem}
 .bn-empty h2{margin:0 0 6px;font:600 18px/1.2 var(--serif)}
 .bn-empty p{margin:0;font:400 14px/1.55 var(--sans);color:var(--muted)}
+
+/* Wallet-page text toggles: small switches matching the style picker */
+.bn-styles button.bn-toggle{display:inline-flex;align-items:center;gap:9px;background:var(--chip);color:var(--muted);border:1px solid var(--chipline);transition:color .15s,border-color .15s}
+.bn-toggle i{position:relative;width:30px;height:18px;border-radius:9px;background:var(--chipline);transition:background .15s;flex:none}
+.bn-toggle i::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--panel);transition:transform .15s}
+.bn-styles button.bn-toggle[aria-checked=true]{color:var(--ink);border-color:var(--ink)}
+.bn-toggle[aria-checked=true] i{background:var(--ink)}
+.bn-toggle[aria-checked=true] i::after{transform:translateX(12px)}
+.bn-toggle:focus-visible{outline:2px solid var(--ink);outline-offset:2px}

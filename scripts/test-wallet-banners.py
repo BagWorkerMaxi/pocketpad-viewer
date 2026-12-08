@@ -121,7 +121,7 @@ async def main():
                 ok(f'{key} ({total}): ordered best first (rarity never rises down the list)', shown_r == sorted(shown_r, reverse=True), top=shown_r[:8])
             if total <= 6:
                 titles = [t for t in d['drawn'] if re.match(r'^#\d+  ·  ', t)]
-                ok(f'{key} ({total}): few Pockets are big with names', len(titles) == total, labels=titles)
+                ok(f'{key} ({total}): default (toggles off) draws no Pocket names or "#id · stage"', not titles and not drawn, labels=titles, drawn=drawn[:6])
             ok(f'{key} ({total}): no watering time, no site name or URL on the images', not [t for t in d['drawn'] if WATER.search(t) or MARK.search(t)], drawn=d['drawn'])
             chrome = await page.evaluate("() => [document.querySelector('.hero')?.innerText, document.querySelector('.bn-bar')?.innerText, document.querySelector('.bn-note')?.innerText, document.querySelector('.bn-foot')?.innerText, document.querySelector('.bn-err')?.innerText].join(' ')")
             ok(f'{key} ({total}): page text has no banned wording', not BANNED.search(chrome) and not WATER.search(chrome), text=chrome[:140])
