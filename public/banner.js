@@ -1,5 +1,6 @@
-// Pocket profile banners (preview): a 1500×500 X header and a 400×400 profile picture,
-// drawn on canvas from the Pocket's live atlas art and state. No wallet, no paid APIs.
+// Pocket profile banners: a 1500×500 X header and a 400×400 profile picture, drawn on canvas
+// from a Pocket's live atlas art and state, or from everything one wallet owns (owner field of
+// the daily snapshot). No wallet connect, no paid APIs.
 import { pocket, lin, rad, stars, FONTS, RHEX } from './meme-draw.js';
 
 const HW = 1500, HH = 500, PW = 400, PH = 400;
@@ -36,6 +37,27 @@ const attr = (p, names, name) => {
 };
 
 let A = null, root = null, styleKey = 'ink', currentId = null, night = false, dirty = 0;
+let mode = 'pocket', walletAddr = null, walletBad = null; // wallet mode: a valid 0x address, or a message for a bad one
+
+const RAR = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'One of One'];
+const WALLET_MAX = 30; // past this the banner shows the best ones and a "+N more" tag
+const ADDR_RE = /^0x[0-9a-fA-F]{40}$/;
+const shortAddr = (a) => a.slice(0, 6) + '…' + a.slice(-4);
+const plural = (n, one, many) => `${n.toLocaleString('en-US')} ${n === 1 ? one : (many || one + 's')}`;
+
+// What did they type? A Pocket number, a 0x wallet, or something we can explain.
+function parseQuery(raw) {
+  const v = String(raw ?? '').trim();
+  if (!v) return { kind: 'empty' };
+  if (/^#?\d{1,4}$/.test(v)) {
+    const n = Number(v.replace('#', ''));
+    return n >= 1 && n <= 2500 ? { kind: 'pocket', id: n } : { kind: 'bad', msg: 'Type a Pocket number from 1 to 2500, or a wallet address that starts with 0x.' };
+  }
+  if (ADDR_RE.test(v)) return { kind: 'wallet', addr: v.toLowerCase() };
+  if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v)) return { kind: 'bad', msg: 'That looks like a Solana address. Pockets live on Robinhood Chain, so paste the 0x… address of the wallet that owns them.' };
+  if (/^0x/i.test(v)) return { kind: 'bad', msg: 'That address is not valid. A wallet address is 0x followed by 40 letters and numbers.' };
+  return { kind: 'bad', msg: 'Type a Pocket number from 1 to 2500, or a wallet address that starts with 0x.' };
+}
 
 // Stage only. Banners leave out the watering clock and any thirsty countdown.
 function stageOf(p) {
@@ -184,6 +206,154 @@ function drawPfp(x, I, st) {
   x.restore();
 }
 
+
+// ---------- wallet banners ----------
+function stageRank(p) { return p.seg === 'reveal' ? 2 : p.seg === 'plant' ? 1 : 0; }
+// Rarest first, then the highest stage (spirit, plant, seed), then the better spirit rank, then the lower number.
+function bestFirst(a, b) {
+  const ra = Math.max(0, RAR.indexOf(a.rarity || 'Common')), rb = Math.max(0, RAR.indexOf(b.rarity || 'Common'));
+  if (ra !== rb) return rb - ra;
+  if (stageRank(a) !== stageRank(b)) return stageRank(b) - stageRank(a);
+  const ka = a.rk ?? 1e9, kb = b.rk ?? 1e9;
+  if (ka !== kb) return ka - kb;
+  return a.i - b.i;
+}
+function walletInfo(addr) {
+  const all = [...A.byId().values()].filter((p) => p.o && String(p.o).toLowerCase() === addr);
+  all.sort(bestFirst);
+  const counts = { spirit: 0, plant: 0, seed: 0 };
+  for (const p of all) counts[p.seg === 'reveal' ? 'spirit' : p.seg === 'plant' ? 'plant' : 'seed']++;
+  const shown = all.slice(0, WALLET_MAX).map((p) => info(p.i));
+  return { addr, short: shortAddr(addr), total: all.length, shown, more: Math.max(0, all.length - WALLET_MAX), counts };
+}
+function countsLine(c) {
+  return [c.spirit && plural(c.spirit, 'Spirit'), c.plant && plural(c.plant, 'Plant'), c.seed && plural(c.seed, 'Seed')].filter(Boolean).join('  ·  ');
+}
+
+// Best cell size for n items in a w×h box (cells are square-ish).
+function gridFor(n, w, h, maxCell = 1e9) {
+  let best = null;
+  for (let rows = 1; rows <= n; rows++) {
+    const cols = Math.ceil(n / rows), cell = Math.min(w / cols, h / rows, maxCell);
+    if (!best || cell > best.cell + 0.5) best = { rows, cols, cell };
+  }
+  return best;
+}
+function rowSlots(n, g, x0, y0, w, h) {
+  const out = []; const gw = g.cols * g.cell, gh = g.rows * g.cell;
+  const ox = x0 + (w - gw) / 2, oy = y0 + (h - gh) / 2;
+  for (let r = 0; r < g.rows; r++) {
+    const inRow = Math.min(g.cols, n - r * g.cols); if (inRow <= 0) break;
+    const rx = ox + (gw - inRow * g.cell) / 2;
+    for (let c = 0; c < inRow; c++) out.push({ x: rx + c * g.cell, y: oy + r * g.cell, s: g.cell });
+  }
+  return out;
+}
+
+function fitText(x, text, fam, weight, size, minSize, maxW) {
+  let sz = size; x.font = font(fam, weight, sz);
+  while (sz > minSize && x.measureText(text).width > maxW) { sz -= 1; x.font = font(fam, weight, sz); }
+  if (x.measureText(text).width > maxW) { // last resort: trim with an ellipsis
+    let t = text; while (t.length > 3 && x.measureText(t + '…').width > maxW) t = t.slice(0, -1);
+    return t + '…';
+  }
+  return text;
+}
+
+function drawWalletHeader(x, Wd, st) {
+  x.save();
+  x.clearRect(0, 0, HW, HH);
+  fillBg(x, HW, HH, st, parseInt(Wd.addr.slice(2, 8), 16) % 9973 + 5);
+
+  const n = Wd.shown.length;
+  // Text column: top-left, clear of the profile photo and the side crop.
+  const left = SIDE, top = Wd.more > 0 ? 92 : 112; // with the "+N more" pill the block sits higher so it clears the photo circle
+  x.textAlign = 'left';
+  x.fillStyle = st.muted; x.font = font('sans', 600, 28);
+  x.fillText(Wd.short, left, top); drawnText.push(Wd.short);
+  x.fillStyle = st.ink;
+  const head = plural(Wd.total, 'Pocket');
+  x.font = font('serif', 600, 76);
+  x.fillText(head, left, top + 92); drawnText.push(head);
+  const meta = countsLine(Wd.counts);
+  x.fillStyle = st.muted;
+  const mt = fitText(x, meta, 'sans', 500, 28, 18, 470);
+  x.fillText(mt, left, top + 150); drawnText.push(mt);
+
+  if (Wd.more > 0) {
+    // "+N more" pill under the text, clear of the photo circle (which starts near y=312 at x≈210).
+    const label = `+${Wd.more.toLocaleString('en-US')} more`;
+    x.font = font('sans', 700, 24);
+    const tw = x.measureText(label).width, pw = tw + 36, ph = 44, px = left, py = top + 166;
+    x.fillStyle = st.line; x.beginPath(); x.roundRect(px, py, pw, ph, 22); x.fill();
+    x.strokeStyle = st.faint; x.globalAlpha = 0.5; x.lineWidth = 1.5; x.stroke(); x.globalAlpha = 1;
+    x.fillStyle = st.accent; x.fillText(label, px + 18, py + 30); drawnText.push(label);
+    x.font = font('sans', 500, 20); x.fillStyle = st.faint;
+    const sub = `Showing the best ${n}`; x.fillText(sub, px + pw + 16, py + 29); drawnText.push(sub);
+  }
+
+  // Art area, right of the text.
+  const ax0 = n <= 6 ? 660 : 600, ax1 = 1360, ay0 = 40, ay1 = 460;
+  const aw = ax1 - ax0, ah = ay1 - ay0;
+  if (n <= 6) {
+    // A few Pockets: big, with names.
+    const cell = Math.min(aw / n, 270);
+    const total = cell * n, sx = ax0 + (aw - total) / 2;
+    const by = 330, sh = Math.min(250, cell * 1.05);
+    Wd.shown.forEach((I, i) => {
+      const cx = sx + cell * i + cell / 2;
+      if (I.sprite) pocket(x, I, cx, by, sh, { shadow: true, shadowCol: 'rgba(0,0,0,.28)', maxW: cell - 20 });
+      x.textAlign = 'center';
+      x.fillStyle = st.ink;
+      const nm = fitText(x, I.title, 'serif', 600, n === 1 ? 40 : 30, 18, cell - 16);
+      x.fillText(nm, cx, by + 52); drawnText.push(nm);
+      x.fillStyle = st.muted; x.font = font('sans', 500, 21);
+      const line = `#${I.id}  ·  ${I.st.label}`;
+      x.fillText(line, cx, by + 84); drawnText.push(line);
+      if (I.rarity && RHEX[I.rarity]) { x.fillStyle = RHEX[I.rarity]; x.beginPath(); x.arc(cx, by + 108, 5, 0, 7); x.fill(); }
+    });
+  } else {
+    // More: a neat grid of sprites on soft tiles, no labels (they would be too small to read).
+    const g = gridFor(n, aw, ah, 150);
+    const slots = rowSlots(n, g, ax0, ay0, aw, ah);
+    const pad = Math.max(5, g.cell * 0.07);
+    Wd.shown.forEach((I, i) => {
+      const sl = slots[i]; if (!sl) return;
+      x.fillStyle = st.line; x.globalAlpha = 0.55;
+      x.beginPath(); x.roundRect(sl.x + pad / 2, sl.y + pad / 2, sl.s - pad, sl.s - pad, Math.min(18, sl.s * 0.16)); x.fill(); x.globalAlpha = 1;
+      if (I.sprite) pocket(x, I, sl.x + sl.s / 2, sl.y + sl.s - pad * 1.4, sl.s - pad * 2.6, { shadow: false, maxW: sl.s - pad * 2.4 });
+      if (I.rarity && RHEX[I.rarity] && I.rarity !== 'Common') { x.fillStyle = RHEX[I.rarity]; x.beginPath(); x.arc(sl.x + sl.s - pad - 6, sl.y + pad + 6, Math.max(3, sl.s * 0.04), 0, 7); x.fill(); }
+    });
+  }
+  x.restore();
+}
+
+function drawWalletPfp(x, Wd, st) {
+  x.save();
+  x.clearRect(0, 0, PW, PH);
+  fillBg(x, PW, PH, st, parseInt(Wd.addr.slice(2, 8), 16) % 9973 + 11);
+  x.fillStyle = rad(x, 200, 200, 10, 200, [[0, st.glow], [1, 'rgba(0,0,0,0)']]);
+  x.fillRect(0, 0, PW, PH);
+  // Collage stays inside the circle X crops to.
+  const n = Math.min(Wd.shown.length, 9); // small collage: the best nine, so each stays readable
+  const box = 276, bx = (PW - box) / 2, by0 = 40;
+  const g = n === 1 ? { rows: 1, cols: 1, cell: box } : n === 2 ? { rows: 1, cols: 2, cell: box / 2 } : gridFor(n, box, box);
+  const side = Math.min(g.cell, box);
+  const slots = rowSlots(n, { rows: g.rows, cols: g.cols, cell: side }, bx, by0, box, box);
+  for (let i = 0; i < n; i++) {
+    const I = Wd.shown[i], sl = slots[i];
+    if (n > 1) { x.fillStyle = st.line; x.globalAlpha = 0.5; x.beginPath(); x.roundRect(sl.x + 3, sl.y + 3, sl.s - 6, sl.s - 6, 12); x.fill(); x.globalAlpha = 1; }
+    if (I.sprite) {
+      if (n === 1) pocket(x, I, 200, 300, 230, { shadow: true, shadowCol: 'rgba(0,0,0,.3)', maxW: 230 });
+      else pocket(x, I, sl.x + sl.s / 2, sl.y + sl.s - 6, sl.s - 14, { shadow: false, maxW: sl.s - 14 });
+    }
+  }
+  x.fillStyle = st.muted; x.font = font('sans', 600, 22); x.textAlign = 'center';
+  const label = plural(Wd.total, 'Pocket');
+  x.fillText(label, 200, 364); drawnText.push(label);
+  x.restore();
+}
+
 async function fontsReady() {
   try {
     await document.fonts.ready;
@@ -205,7 +375,10 @@ let headerCv = null, pfpCv = null;
 let drawnText = [];
 
 async function render() {
-  if (!root || !currentId) return;
+  if (!root) return;
+  if (mode === 'wallet') return renderWallet();
+  if (!currentId) return;
+  setNote();
   const token = ++dirty;
   const base = info(currentId);
   const err = $('.bn-err', root);
@@ -229,16 +402,11 @@ async function render() {
   drawHeader(headerCv.x, I, st);
   drawPfp(pfpCv.x, I, st);
 
-  const hPrev = $('.bn-header', root), pSq = $('.bn-pfp-sq canvas', root), pRd = $('.bn-pfp-round canvas', root);
-  if (hPrev) { const x = hPrev.getContext('2d'); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high'; x.clearRect(0, 0, hPrev.width, hPrev.height); x.drawImage(headerCv.c, 0, 0, hPrev.width, hPrev.height); }
-  for (const el of [pSq, pRd]) {
-    if (!el) continue;
-    const x = el.getContext('2d'); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
-    x.clearRect(0, 0, el.width, el.height); x.drawImage(pfpCv.c, 0, 0, el.width, el.height);
-  }
-  bindDownloads(I);
+  paintPreviews();
+  setStageVisible(true);
+  bindDownloads(`pocket-${I.id}`);
   window.__bannerExport = () => ({
-    id: I.id, style: styleKey, title: I.title, stage: I.st, traits: I.traits,
+    mode: 'pocket', id: I.id, style: styleKey, title: I.title, stage: I.st, traits: I.traits,
     meta: [I.st.label, I.st.line, ...I.traits].filter(Boolean).filter((v, i, q) => q.indexOf(v) === i).join('  ·  '),
     drawn: [...drawnText],
     header: { w: headerCv.c.width, h: headerCv.c.height, url: headerCv.c.toDataURL('image/png') },
@@ -246,7 +414,75 @@ async function render() {
   });
 }
 
-function bindDownloads(I) {
+
+function setStageVisible(on) {
+  const st = $('.bn-stage', root); if (st) st.hidden = !on;
+  const e = $('.bn-empty', root); if (e) e.hidden = on;
+}
+function paintPreviews() {
+  const hPrev = $('.bn-header', root), pSq = $('.bn-pfp-sq canvas', root), pRd = $('.bn-pfp-round canvas', root);
+  if (hPrev) { const x = hPrev.getContext('2d'); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high'; x.clearRect(0, 0, hPrev.width, hPrev.height); x.drawImage(headerCv.c, 0, 0, hPrev.width, hPrev.height); }
+  for (const el of [pSq, pRd]) {
+    if (!el) continue;
+    const x = el.getContext('2d'); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+    x.clearRect(0, 0, el.width, el.height); x.drawImage(pfpCv.c, 0, 0, el.width, el.height);
+  }
+}
+function setNote() {
+  const n = $('.bn-note', root); if (!n) return;
+  if (mode === 'wallet') {
+    const at = A.snapAt && A.snapAt();
+    const when = at ? new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) + ', UTC' : 'the latest daily snapshot';
+    n.textContent = `Ownership comes from the latest daily snapshot (${when}), so a Pocket that changed hands since then may not show yet. The art is each Pocket’s current stage. X keeps the file you upload and will not update it — download again when you want the latest.`;
+  } else {
+    n.textContent = 'These images are drawn in your browser from this Pocket’s current art and stage. X keeps the file you upload and will not update it if the Pocket changes stage — download again when you want the latest.';
+  }
+}
+
+async function renderWallet() {
+  const token = ++dirty;
+  const err = $('.bn-err', root), emp = $('.bn-empty', root);
+  setNote();
+  if (walletBad) {
+    if (err) err.textContent = walletBad;
+    setStageVisible(false); if (emp) emp.hidden = true;
+    window.__bannerExport = null; window.__bannerState = { mode: 'wallet', state: 'invalid' };
+    return;
+  }
+  if (err) err.textContent = '';
+  if (A.byId().size < 2000 && A.ready) { try { await Promise.race([A.ready(), new Promise((r) => setTimeout(r, 8000))]); } catch {} }
+  if (token !== dirty) return;
+  const Wd = walletInfo(walletAddr);
+  if (!Wd.total) {
+    setStageVisible(false);
+    if (emp) { emp.hidden = false; emp.innerHTML = `<h2>No Pockets found</h2><p>${esc(shortAddr(walletAddr))} does not own any Pockets in the latest daily snapshot. Check the address, or try a wallet that holds one.</p>`; }
+    window.__bannerExport = null; window.__bannerState = { mode: 'wallet', state: 'empty', short: shortAddr(walletAddr) };
+    return;
+  }
+  const sprites = await Promise.all(Wd.shown.map((I) => spriteOf(I.id, night)));
+  if (token !== dirty) return;
+  Wd.shown.forEach((I, i) => { I.sprite = sprites[i]; });
+  await fontsReady();
+  if (token !== dirty) return;
+  const st = STYLES[styleKey] || STYLES.ink;
+  if (!headerCv) headerCv = canvas(HW, HH);
+  if (!pfpCv) pfpCv = canvas(PW, PH);
+  drawnText = [];
+  drawWalletHeader(headerCv.x, Wd, st);
+  drawWalletPfp(pfpCv.x, Wd, st);
+  setStageVisible(true);
+  paintPreviews();
+  bindDownloads(`pocket-wallet-${walletAddr.slice(2, 8)}`);
+  window.__bannerState = { mode: 'wallet', state: 'ready' };
+  window.__bannerExport = () => ({
+    mode: 'wallet', addr: walletAddr, short: Wd.short, total: Wd.total, shown: Wd.shown.map((I) => I.id), shownN: Wd.shown.length, more: Wd.more, counts: Wd.counts,
+    style: styleKey, drawn: [...drawnText],
+    header: { w: headerCv.c.width, h: headerCv.c.height, url: headerCv.c.toDataURL('image/png') },
+    pfp: { w: pfpCv.c.width, h: pfpCv.c.height, url: pfpCv.c.toDataURL('image/png') },
+  });
+}
+
+function bindDownloads(base) {
   const mk = (sel, cv, name) => {
     const a = $(sel, root); if (!a || !cv) return;
     cv.toBlob((blob) => {
@@ -256,15 +492,22 @@ function bindDownloads(I) {
       a.dataset.url = url; a.href = url; a.download = name;
     }, 'image/png');
   };
-  mk('[data-dl=header]', headerCv.c, `pocket-${I.id}-header.png`);
-  mk('[data-dl=pfp]', pfpCv.c, `pocket-${I.id}-pfp.png`);
+  mk('[data-dl=header]', headerCv.c, `${base}-header.png`);
+  mk('[data-dl=pfp]', pfpCv.c, `${base}-pfp.png`);
 }
 
-function go(id) {
-  const n = Number(id);
-  if (!Number.isInteger(n) || n < 1 || n > 2500) return;
-  if (location.hash !== `#/banner/${n}`) location.hash = `#/banner/${n}`;
-  else { currentId = n; render(); }
+function setTarget(q) {
+  // q: result of parseQuery. Sets mode + target, never throws.
+  walletBad = null;
+  if (q.kind === 'pocket') { mode = 'pocket'; currentId = q.id; walletAddr = null; }
+  else if (q.kind === 'wallet') { mode = 'wallet'; walletAddr = q.addr; currentId = null; }
+  else if (q.kind === 'bad') { mode = 'wallet'; walletAddr = null; currentId = null; walletBad = q.msg; }
+  else { mode = 'pocket'; currentId = null; walletAddr = null; }
+}
+function go(q) {
+  const target = q.kind === 'pocket' ? `#/banner/${q.id}` : `#/banner/${q.addr}`;
+  if (location.hash !== target) location.hash = target;
+  else { setTarget(q); render(); }
 }
 
 function paintShell() {
@@ -272,7 +515,7 @@ function paintShell() {
     <div class="bn-shell">
       <div class="bn-bar">
         <form class="bn-go" autocomplete="off">
-          <input name="id" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="Pocket number, 1–2500" aria-label="Pocket number">
+          <input name="id" type="text" inputmode="text" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="60" placeholder="Pocket number (1–2500) or 0x wallet" aria-label="Pocket number or wallet address">
           <button type="submit">Show</button>
         </form>
         <div class="bn-styles" role="group" aria-label="Background">
@@ -281,7 +524,8 @@ function paintShell() {
         </div>
       </div>
       <p class="bn-err" role="status"></p>
-      <p class="bn-note">These images are drawn in your browser from this Pocket’s current art and stage. X keeps the file you upload and will not update it if the Pocket changes stage — download again when you want the latest.</p>
+      <p class="bn-note"></p>
+      <div class="bn-empty" hidden></div>
       <div class="bn-stage">
         <div class="bn-block">
           <h2>Header · 1500×500</h2>
@@ -310,9 +554,10 @@ function paintShell() {
   const form = $('.bn-go', root), input = $('input', form);
   form.addEventListener('submit', (e) => {
     e.preventDefault();
-    const n = Number(String(input.value).replace(/[^\d]/g, ''));
-    if (!Number.isInteger(n) || n < 1 || n > 2500) { $('.bn-err', root).textContent = 'Type a Pocket number from 1 to 2500.'; input.focus(); return; }
-    go(n);
+    const q = parseQuery(input.value);
+    if (q.kind === 'empty') { $('.bn-err', root).textContent = 'Type a Pocket number from 1 to 2500, or a wallet address that starts with 0x.'; input.focus(); return; }
+    if (q.kind === 'bad') { setTarget(q); render(); input.focus(); return; } // explain in place, keep the URL
+    go(q);
   });
   root.querySelectorAll('.bn-styles [data-style]').forEach((b) => b.addEventListener('click', () => {
     styleKey = b.dataset.style;
@@ -327,15 +572,17 @@ export function openBanner(app, id) {
   if (!root) return;
   night = !!app.night?.();
   paintShell();
-  const n = Number(id);
-  currentId = Number.isInteger(n) && n >= 1 && n <= 2500 ? n : null;
+  const raw = id == null ? '' : String(id);
+  const q = parseQuery(raw);
+  setTarget(q);
   const input = $('input[name=id]', root);
-  if (input && currentId) input.value = String(currentId);
+  if (input && raw && q.kind !== 'empty') input.value = q.kind === 'pocket' ? String(q.id) : q.kind === 'wallet' ? q.addr : raw;
+  setNote();
   const start = async () => {
-    if (currentId) await render();
+    if (currentId || walletAddr || walletBad) await render();
     else if (input) input.focus();
     try { if (app.ready) await Promise.race([app.ready(), new Promise((r) => setTimeout(r, 8000))]); } catch {}
-    if (currentId) await render();
+    if (currentId || walletAddr) await render();
   };
   start();
 }
@@ -346,6 +593,6 @@ export function closeBanner() {
     root.querySelectorAll('a.bn-dl[data-url]').forEach((a) => { URL.revokeObjectURL(a.dataset.url); });
     root.innerHTML = '';
   }
-  currentId = null;
-  window.__bannerExport = null;
+  currentId = null; walletAddr = null; walletBad = null; mode = 'pocket';
+  window.__bannerExport = null; window.__bannerState = null;
 }

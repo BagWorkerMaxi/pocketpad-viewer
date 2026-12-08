@@ -398,10 +398,10 @@ function setBanner(on, id) {
   document.body.dataset.view = 'soil';
   $('#title').textContent = 'Profile banners';
   $('#eyebrow').textContent = 'Free · No sign-in';
-  $('#tagline').textContent = 'A header and a profile picture for any Pocket, drawn from its live art. Free, no sign-in.';
+  $('#tagline').textContent = 'A header and a profile picture for any Pocket, or for everything a wallet owns. Free, no sign-in.';
   document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', 'false'));
   document.querySelector('meta[name=theme-color]').content = '#1a110b';
-  import('./banner.js?v=20261208e').then((m) => { bannerMod = m; if (!bannerOn) return; m.openBanner({ byId: () => S.byId, traitNames: () => S.traitNames, atlas: () => ATLAS, decorate, night: () => S.night, refresh: refreshOne, ready: () => stateP }, id); })
+  import('./banner.js?v=20261208e').then((m) => { bannerMod = m; if (!bannerOn) return; m.openBanner({ byId: () => S.byId, traitNames: () => S.traitNames, atlas: () => ATLAS, decorate, night: () => S.night, refresh: refreshOne, ready: () => stateP, snapAt: () => S.snapAt }, id); })
     .catch(() => { if (el) el.innerHTML = '<p class="bn-err">Could not load profile banners. <a href="#/soil">Back to the almanac</a></p>'; });
 }
 
@@ -452,7 +452,7 @@ function route(e) {
   const mm = location.hash.match(/^#\/?meme(?:\/(\d+))?/);
   if (mm) { if (bannerOn) setBanner(false); setMeme(true, mm[1] ? Number(mm[1]) : null); return; }
   if (memeOn) { setMeme(false); document.body.dataset.view = S.view; setView(S.view); }
-  const bm = location.hash.match(/^#\/?banner(?:\/(\d+))?/);
+  const bm = location.hash.match(/^#\/?banner(?:\/([^/?#]+))?/);
   if (bm) {
     if (worldOn) { setWorld(false); wrappedBack = ''; }
     if (wrappedOn) setWrapped(false);
@@ -460,7 +460,7 @@ function route(e) {
     if (memeOn) setMeme(false);
     if (!S.list.length) { document.body.dataset.view = S.view; setView(S.view); }
     closeDetail(true);
-    setBanner(true, bm[1] ? Number(bm[1]) : null);
+    setBanner(true, bm[1] ? (() => { try { return decodeURIComponent(bm[1]); } catch { return bm[1]; } })() : null);
     return;
   }
   if (bannerOn) { setBanner(false); document.body.dataset.view = S.view; setView(S.view); }

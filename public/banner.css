@@ -80,3 +80,8 @@ body.bn-on .hero .tagline{max-width:46rem}
 .bn-actions a.bn-dl{text-decoration:none;display:inline-flex;align-items:center}
 
 .bn-foot{font:400 12.5px/1.5 var(--sans);color:var(--faint);margin:4px 0 0}
+
+.bn-stage[hidden],.bn-empty[hidden]{display:none!important}
+.bn-empty{padding:22px 24px;border-radius:16px;background:var(--chip);border:1px solid var(--chipline);max-width:46rem}
+.bn-empty h2{margin:0 0 6px;font:600 18px/1.2 var(--serif)}
+.bn-empty p{margin:0;font:400 14px/1.55 var(--sans);color:var(--muted)}
