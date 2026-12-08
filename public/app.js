@@ -126,7 +126,6 @@ function setLive(err) {
   el.classList.toggle('stale', !!err || !S.liveAt);
   $('#liveText').innerHTML = S.liveAt ? `Live<span class="long"> · market ${ago(S.liveAt)} · pockets ${ago(S.stateAt)}</span>` : `Snapshot<span class="long"> · ${ago(S.stateAt)}</span>`;
   $('#live').title = `Market data ${S.liveAt ? ago(S.liveAt) : 'n/a'}, Pocket states ${ago(S.stateAt)}. Refreshes automatically.`;
-  $('#snapInfo').textContent = `Built-in snapshot: ${new Date(S.snapAt).toUTCString()}.`;
 }
 
 // ---------- world (literal tile grid) ----------
