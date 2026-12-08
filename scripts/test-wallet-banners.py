@@ -108,7 +108,8 @@ async def main():
                 ok(f'{key} ({total}): grid holds all {exp_shown} shown', g.get('tiles') == exp_shown, grid=g)
             if lay == 'dense' and exp_shown >= 90:
                 g = d.get('grid') or {}
-                ok(f'{key} ({total}): dense grid about 20x5 with cells near 60-70px', g.get('cols') == 20 and g.get('rows') == 5 and 58 <= g.get('cell', 0) <= 72, grid=g)
+                # with the bottom-left rows kept clear of the profile-photo circle, 100 tiles need 6 rows (20 columns on the full rows)
+                ok(f'{key} ({total}): dense grid 20 columns on the full rows, 5-6 rows, cells near 60px', g.get('cols') == 20 and g.get('rows') in (5, 6) and 58 <= g.get('cell', 0) <= 72, grid=g)
             # best first: rarity desc (then stage), so no shown Pocket may be rarer-ranked below one that was left out
             shown_r = [RAR.index(rar.get(i, 'Common')) for i in d['shown']]
             if total > CAP:
@@ -200,6 +201,35 @@ async def main():
             try: await page.wait_for_function(check, timeout=120000); ok(f'route {href} still loads', True)
             except Exception as e: ok(f'route {href} still loads', False, err=str(e)[:160])
         await ctx.close()
+
+
+        # ---- tiles must stay clear of X's profile-photo circle and the side strips mobile crops
+        GUIDE = (207.75, 486.65, 167.25)   # dashed guide on the page
+        AVATAR_OLD = (210.0, 500.0, 188.0)  # slightly larger overlap constant
+        MARGIN = 12
+        def rect_hits(t, c, m):
+            cx, cy, r = c; r += m
+            nx = min(max(cx, t['x']), t['x'] + t['w']); ny = min(max(cy, t['y']), t['y'] + t['h'])
+            return (nx - cx) ** 2 + (ny - cy) ** 2 < r * r - 1e-6
+        counts_by_owner = Counter(len(v) for v in owners.values())
+        for want in (1, 3, 6, 17, 30, 73, 100):
+            addr = next((a for a, v in sorted(owners.items()) if len(v) == want), None)
+            if not addr:
+                ok(f'safe zone {want}: wallet with exactly {want} Pockets exists', False); continue
+            ctx, page, errs = await open_page(b, f'#/banner/{addr}')
+            await wait_state(page, 'ready')
+            d = await page.evaluate('() => window.__bannerExport()')
+            tiles = d.get('tiles') or []
+            exp_n = min(want, CAP)
+            zone = [t for t in tiles if rect_hits(t, GUIDE, MARGIN) or rect_hits(t, AVATAR_OLD, MARGIN)]
+            side = [t for t in tiles if t['x'] < 120 - 0.5 or t['x'] + t['w'] > 1380 + 0.5 or t['y'] < -0.5 or t['y'] + t['h'] > 500.5]
+            ok(f'safe zone {want}: one tile rect per shown Pocket', len(tiles) == exp_n, tiles=len(tiles), expect=exp_n)
+            ok(f'safe zone {want}: no tile touches the profile-photo circle (+{MARGIN}px)', not zone, hits=len(zone), sample=zone[:1])
+            ok(f'safe zone {want}: no tile in the side strips mobile crops', not side, hits=len(side))
+            ok(f'safe zone {want}: no console errors', not errs, errs=errs[:2])
+            if want in (73, 100):
+                print(f'   tile size at {want}:', (d.get('grid') or {}).get('cell'), 'rows', (d.get('grid') or {}).get('rowCounts'))
+            await ctx.close()
 
         # ---- mobile
         for key in ('many', 'few'):

@@ -42,9 +42,13 @@ let mode = 'pocket', walletAddr = null, walletBad = null; // wallet mode: a vali
 const RAR = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'One of One'];
 const WALLET_MAX = 100;
 const DENSE_FROM = 30; // above this the text moves into a top band so the grid can be wide and dense
-const DENSE_TOP = 124; // top of the dense grid, just under the top band
-const DENSE_BOTTOM = 476;
-const DENSE_X0 = 112, DENSE_X1 = 1388; // sprites may sit a little inside the text's side margin; X's photo circle only reaches the bottom-left corner
+// Safe area for tiles: outside the side strips mobile crops (8% = 120 px) and clear of X's profile-photo
+// circle. GUIDE is the dashed guide drawn on the page (left 2.7%, width 22.3%, pushed down 46%); AVATAR is the
+// slightly larger overlap used before. We avoid whichever reaches further, plus a small margin.
+const GUIDE = { cx: 207.75, cy: 486.65, r: 167.25 };
+const SAFE_MARGIN = 12;
+const SAFE_L = 120, SAFE_R = 1380;
+const DENSE_TOP = 118, DENSE_BOTTOM = 488;
 const ADDR_RE = /^0x[0-9a-fA-F]{40}$/;
 const shortAddr = (a) => a.slice(0, 6) + '…' + a.slice(-4);
 const plural = (n, one, many) => `${n.toLocaleString('en-US')} ${n === 1 ? one : (many || one + 's')}`;
@@ -235,6 +239,64 @@ function countsLine(c) {
 }
 
 // Best cell size for n items in a w×h box (cells are square-ish).
+
+// Does a rect touch X's profile-photo zone (the dashed guide or the older, slightly larger overlap) + margin?
+function hitsPhotoZone(x, y, w, h, margin = SAFE_MARGIN) {
+  for (const c of [GUIDE, AVATAR]) {
+    const r = c.r + margin;
+    const nx = Math.min(Math.max(c.cx, x), x + w), ny = Math.min(Math.max(c.cy, y), y + h);
+    if ((nx - c.cx) ** 2 + (ny - c.cy) ** 2 < r * r) return true;
+  }
+  return false;
+}
+
+// Lay n tiles in the box [x0,x1]×[y0,y1], skipping grid cells that touch the photo zone. Column-aligned, so the
+// bottom rows simply start to the right of the circle. Picks the cell size, row count and offsets that make the
+// tiles largest while fitting all n (best-first order: left to right, top to bottom).
+function safeGrid(n, x0, y0, x1, y1, maxCell = 1e9) {
+  const W = x1 - x0, H = y1 - y0;
+  let best = null;
+  for (let rows = 1; rows <= n; rows++) {
+    const sMax = Math.min(H / rows, maxCell);
+    for (let k = 0; k < 160; k++) {
+      const s = sMax * (1 - k * 0.005);
+      if (s < 20) break;
+      let found = false;
+      const cols = Math.floor(W / s + 1e-6);
+      if (cols < 1) continue;
+      const slackX = W - cols * s, slackY = H - rows * s;
+      for (const fy of [0, 0.5, 1]) {
+        const oy = y0 + slackY * fy;
+        for (const fx of [0, 0.25, 0.5, 0.75, 1]) {
+          const ox = x0 + slackX * fx;
+          const rowList = [];
+          let total = 0;
+          for (let r = 0; r < rows; r++) {
+            const y = oy + r * s, cells = [];
+            for (let c = 0; c < cols; c++) {
+              const x = ox + c * s;
+              if (!hitsPhotoZone(x, y, s, s)) cells.push({ x, y, s });
+            }
+            rowList.push(cells); total += cells.length;
+          }
+          if (total >= n) {
+            found = true;
+            // prefer larger cells; on ties prefer top/left anchored and fuller rows
+            if (!best || s > best.cell + 0.01) best = { cell: s, rows, cols, rowList, total };
+          }
+        }
+      }
+      if (found && best && best.cell >= s - 0.01) break;
+    }
+  }
+  if (!best) return [];
+  const out = [];
+  for (const row of best.rowList) for (const c of row) { if (out.length < n) out.push(c); }
+  out.rows = best.rows; out.cols = best.cols; out.cell = best.cell;
+  out.rowCounts = best.rowList.map((r) => r.length);
+  return out;
+}
+
 function gridFor(n, w, h, maxCell = 1e9) {
   let best = null;
   for (let rows = 1; rows <= n; rows++) {
@@ -335,9 +397,11 @@ function drawWalletHeader(x, Wd, st) {
   const dense = n > DENSE_FROM;
   if (dense) drawWalletTopBand(x, Wd, st);
 
-  // Art area, right of the text (up to 6 and mid-size), or a wide band under the text (dense).
-  const ax0 = dense ? DENSE_X0 : (n <= 6 ? 660 : 600), ax1 = dense ? DENSE_X1 : 1360, ay0 = dense ? DENSE_TOP : 40, ay1 = dense ? DENSE_BOTTOM : 460;
+  // Art area: right of the text (up to 30), or a wide band under the text (dense). Always inside the safe
+  // area (side crops, profile-photo circle).
+  const ax0 = dense ? SAFE_L : (n <= 6 ? 660 : 600), ax1 = dense ? SAFE_R : 1360, ay0 = dense ? DENSE_TOP : 40, ay1 = dense ? DENSE_BOTTOM : 460;
   const aw = ax1 - ax0, ah = ay1 - ay0;
+  tileRects = [];
   if (n <= 6) {
     // A few Pockets: big, with names.
     const cell = Math.min(aw / n, 270);
@@ -345,6 +409,7 @@ function drawWalletHeader(x, Wd, st) {
     const by = 330, sh = Math.min(250, cell * 1.05);
     Wd.shown.forEach((I, i) => {
       const cx = sx + cell * i + cell / 2;
+      tileRects.push({ x: sx + cell * i, y: by - sh, w: cell, h: sh + 112 });
       if (I.sprite) pocket(x, I, cx, by, sh, { shadow: true, shadowCol: 'rgba(0,0,0,.28)', maxW: cell - 20 });
       x.textAlign = 'center';
       x.fillStyle = st.ink;
@@ -357,12 +422,12 @@ function drawWalletHeader(x, Wd, st) {
     });
   } else {
     // More: a neat grid of sprites on soft tiles, no labels (they would be too small to read).
-    const g = gridFor(n, aw, ah, dense ? 110 : 150);
-    const slots = rowSlots(n, g, ax0, ay0, aw, ah);
-    lastGrid = { dense, cols: g.cols, rows: g.rows, cell: Math.round(g.cell * 10) / 10, tiles: slots.length };
-    const pad = Math.max(5, g.cell * 0.07);
+    const slots = safeGrid(n, ax0, ay0, ax1, ay1, dense ? 110 : 150);
+    lastGrid = { dense, cols: slots.cols, rows: slots.rows, cell: Math.round((slots.cell || 0) * 10) / 10, tiles: slots.length, rowCounts: slots.rowCounts };
+    const pad = Math.max(5, (slots.cell || 60) * 0.07);
     Wd.shown.forEach((I, i) => {
       const sl = slots[i]; if (!sl) return;
+      tileRects.push({ x: sl.x + pad / 2, y: sl.y + pad / 2, w: sl.s - pad, h: sl.s - pad });
       x.fillStyle = st.line; x.globalAlpha = 0.55;
       x.beginPath(); x.roundRect(sl.x + pad / 2, sl.y + pad / 2, sl.s - pad, sl.s - pad, Math.min(18, sl.s * 0.16)); x.fill(); x.globalAlpha = 1;
       if (I.sprite) pocket(x, I, sl.x + sl.s / 2, sl.y + sl.s - pad * 1.4, sl.s - pad * 2.6, { shadow: false, maxW: sl.s - pad * 2.4 });
@@ -415,7 +480,7 @@ function canvas(w, h) {
   return { c, x };
 }
 
-let headerCv = null, pfpCv = null, lastGrid = null;
+let headerCv = null, pfpCv = null, lastGrid = null, tileRects = [];
 let drawnText = [];
 
 async function render() {
@@ -519,7 +584,7 @@ async function renderWallet() {
   bindDownloads(`pocket-wallet-${walletAddr.slice(2, 8)}`);
   window.__bannerState = { mode: 'wallet', state: 'ready' };
   window.__bannerExport = () => ({
-    mode: 'wallet', layout: n0(Wd) , grid: lastGrid, addr: walletAddr, short: Wd.short, total: Wd.total, shown: Wd.shown.map((I) => I.id), shownN: Wd.shown.length, more: Wd.more, counts: Wd.counts,
+    mode: 'wallet', layout: n0(Wd), grid: lastGrid, tiles: tileRects.map((t) => ({ ...t })), addr: walletAddr, short: Wd.short, total: Wd.total, shown: Wd.shown.map((I) => I.id), shownN: Wd.shown.length, more: Wd.more, counts: Wd.counts,
     style: styleKey, drawn: [...drawnText],
     header: { w: headerCv.c.width, h: headerCv.c.height, url: headerCv.c.toDataURL('image/png') },
     pfp: { w: pfpCv.c.width, h: pfpCv.c.height, url: pfpCv.c.toDataURL('image/png') },
