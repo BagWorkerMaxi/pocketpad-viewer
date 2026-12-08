@@ -1,11 +1,12 @@
-import { buildCandidates, matchCells, plateSet } from './mosaic-match.js?v=20261208mo1';
-let meta = null; const cache = new Map();
+import { plateSet } from './mosaic-match.js?v=20261208mo2';
+import { tileLabs, assignAll } from './mosaic-assign.js?v=20261208mo2';
+let meta = null, tl = null, plates = null;
 self.onmessage = (e) => {
   const m = e.data;
   if (m.type === 'init') { meta = m.meta; return; }
   if (m.type === 'match') {
-    let c = cache.get(m.mode); if (!c) { c = buildCandidates(meta, plateSet(m.mode)); cache.set(m.mode, c); }
-    const r = matchCells(c, m.lab, m.cols, m.rows, m.variety);
-    self.postMessage({ type: 'done', id: m.id, tile: r.tile, plate: r.plate }, [r.tile.buffer, r.plate.buffer]);
+    if (!tl) { plates = plateSet(); tl = tileLabs(meta, plates); }
+    const r = assignAll(tl, m.lab, m.w, m.n);
+    self.postMessage({ type: 'done', id: m.id, tile: r.tile, plate: r.plate, ms: r.ms }, [r.tile.buffer, r.plate.buffer]);
   }
 };

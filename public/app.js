@@ -426,7 +426,7 @@ function setMosaic(on) {
   $('#tagline').textContent = 'Turn any picture into a mosaic of real Pockets, matched by colour. Zoom in and every dot is a Pocket.';
   document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', 'false'));
   document.querySelector('meta[name=theme-color]').content = '#1a110b';
-  import('./mosaic.js?v=20261208mo1').then((m) => { mosaicMod = m; if (!mosaicOn) return; m.openMosaic(); })
+  import('./mosaic.js?v=20261208mo2').then((m) => { mosaicMod = m; if (!mosaicOn) return; m.openMosaic(); })
     .catch(() => { if (el) el.innerHTML = '<p class="bn-err">Could not load the photo mosaic. <a href="#/soil">Back to the almanac</a></p>'; });
 }
 

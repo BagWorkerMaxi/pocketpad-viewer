@@ -68,3 +68,5 @@ body.ms-on .hero .tagline{max-width:46rem}
 .ms-vid small{font:400 12px/1.4 var(--sans);color:var(--muted)}
 .ms-foot{margin:0;font:400 12.5px/1.5 var(--sans);color:var(--faint)}
 .ms-foot-bot{margin-top:2px}
+
+.ms-count{margin:0;font:600 12.5px/1.4 var(--sans);color:var(--muted);text-align:center;letter-spacing:.01em}
