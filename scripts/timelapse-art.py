@@ -24,6 +24,7 @@ KIND = {'fresh': 0, 'thirsty': 1, 'wilting': 2, 'critical': 3}   # kind code sto
 THR = [('thirsty', 24 * HR), ('wilting', 48 * HR), ('critical', 60 * HR)]
 CUT = datetime.datetime(2026, 11, 24, 5, 12, tzinfo=datetime.timezone(datetime.timedelta(hours=5, minutes=30))).timestamp()   # v7 starts
 UA = {'user-agent': 'pocket-viewer-timelapse (unofficial fan viewer)'}
+TC = os.path.join(ROOT, 'data', 'tiles'); os.makedirs(TC, exist_ok=True)
 os.makedirs(CACHE, exist_ok=True); os.makedirs(OUT, exist_ok=True)
 tl = json.load(open(TL)); wj = json.load(open(WJ)); raw = json.load(open(RAW)); by = {p['id']: p for p in raw['pockets']}
 T0, T1 = tl['t0'], tl['t1']; N = len(tl['tok'])
@@ -184,7 +185,11 @@ tile_of = {}; tiles = []; first_use = {}
 def tile_id(stem):
     if stem in tile_of: return tile_of[stem]
     if not ok.get(stem): tile_of[stem] = -1; return -1
-    im = Image.open(os.path.join(CACHE, stem + '.png')).convert('RGB').crop((CX - WIN // 2, 0, CX + WIN // 2, 672)).resize((TW, TH), Image.BOX)
+    tf = os.path.join(TC, stem + '.rgb')
+    if os.path.exists(tf) and os.path.getsize(tf) == TW * TH * 3: im = Image.frombytes('RGB', (TW, TH), open(tf, 'rb').read())
+    else:
+        im = Image.open(os.path.join(CACHE, stem + '.png')).convert('RGB').crop((CX - WIN // 2, 0, CX + WIN // 2, 672)).resize((TW, TH), Image.BOX)
+        open(tf + '.tmp', 'wb').write(im.tobytes()); os.replace(tf + '.tmp', tf)   # finished tiles are cached, so reruns only crop new pictures
     key = hashlib.md5(im.tobytes()).hexdigest()
     if key not in first_use: first_use[key] = len(tiles); tiles.append(im)
     tile_of[stem] = first_use[key]; return tile_of[stem]
@@ -199,13 +204,20 @@ for i, s in spirit.items(): order.append(([tl['tok'][i - 1][k + 1] for k in rang
 for t, s in sorted(order, key=lambda x: x[0]): tile_id(s)
 n_t = len(tiles); print('distinct tiles', n_t, 'of', len(stems), 'pictures', flush=True)
 nsheets = -(-n_t // PER); sizes = []
+SH = os.path.join(ROOT, 'data', 'sheet-hash.json')
+try: shash = json.load(open(SH))
+except Exception: shash = {}
 for f in os.listdir(OUT):
-    if f.startswith('tiles') and f.endswith('.webp'): os.remove(os.path.join(OUT, f))
+    if f.startswith('tiles-') and f.endswith('.webp') and int(f[6:-5]) >= nsheets: os.remove(os.path.join(OUT, f))
 for sh in range(nsheets):
     chunk = tiles[sh * PER:(sh + 1) * PER]; rows = -(-len(chunk) // COLS)
-    at = Image.new('RGB', (COLS * TW, rows * TH), (16, 10, 6))
-    for k, im in enumerate(chunk): at.paste(im, ((k % COLS) * TW, (k // COLS) * TH))
-    f = os.path.join(OUT, f'tiles-{sh}.webp'); at.save(f, lossless=True, quality=100, method=6); sizes.append(os.path.getsize(f))
+    key = hashlib.md5(b''.join(im.tobytes() for im in chunk)).hexdigest(); f = os.path.join(OUT, f'tiles-{sh}.webp')
+    if not (shash.get(str(sh)) == key and os.path.exists(f) and os.path.getsize(f) > 0):   # sheets whose pictures did not change are kept as they are
+        at = Image.new('RGB', (COLS * TW, rows * TH), (16, 10, 6))
+        for k, im in enumerate(chunk): at.paste(im, ((k % COLS) * TW, (k // COLS) * TH))
+        at.save(f + '.tmp.webp', lossless=True, quality=100, method=6); os.replace(f + '.tmp.webp', f); shash[str(sh)] = key
+    sizes.append(os.path.getsize(f))
+json.dump(shash, open(SH, 'w'))
 print('sheets', nsheets, 'KB', [s // 1024 for s in sizes], 'total KB', sum(sizes) // 1024, flush=True)
 
 # ---- 6. art.json: per token [seed, spirit, steps of plant 1, steps of plant 2, ...], steps = [dt, tile, dt, tile, ...]
