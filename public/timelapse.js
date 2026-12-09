@@ -1,7 +1,7 @@
 // Garden Timelapse: all 2,500 Pockets growing from mint day to today, each tile changing stage at the
 // moment it really did on-chain (public chain logs, see scripts/timelapse.mjs). Every tile shows that Pocket's OWN picture from that
 // moment (Pocket Pad's public image store, see scripts/timelapse-art.py). Canvas only, free, no sign-in.
-const V = '20261209tl2';
+const V = '20261209tl3';
 const $ = (s, el = document) => el.querySelector(s);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const ease = (x) => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
@@ -13,7 +13,7 @@ const COL = { seed: '#c79a62', plant: '#8fd46a', spirit: '#ffd27a' };
 const NAME = ['Seed', 'Plant', 'Spirit'];
 
 let root = null, ctx = null, opened = 0;
-let D = null, tiles = null, atlas = null, loading = null;
+let D = null, tiles = null, sheets = [], ready = [], loading = null, kindA = new Uint8Array(N);
 let tMin = 0, tMax = 0, t = 0, playing = false, speed = 1, last = 0, raf = 0, useUTC = false;
 let stage = new Int8Array(N).fill(-2), aidx = new Int32Array(N).fill(-9), counts = [0, 0, 0], art = null;
 let cv = null, g = null, base = null, bg = null, W = 0, H = 0, cell = 0, cellH = 0, dpr = 1, ro = null;
@@ -24,19 +24,51 @@ let graph = null, gctx = null, samples = null, drag = false;
 let rec = null;
 
 // ------------------------------------------------------------------------------------------------ data
+function loadSheet(n) {
+  return new Promise((res) => {
+    const i = new Image(); i.onload = () => { sheets[n] = i; ready[n] = true; res(true); }; i.onerror = () => res(false);
+    i.src = sheetUrl(n);
+  });
+}
+function sheetUrl(n) { return '/timelapse/tiles-' + n + '.webp?v=' + tiles.v; }
 function loadAll() {
   if (loading) return loading;
   loading = Promise.all([
     fetch('/data/timelapse.json').then((r) => { if (!r.ok) throw new Error('timelapse'); return r.json(); }),
     fetch('/timelapse/art.json').then((r) => { if (!r.ok) throw new Error('art'); return r.json(); }),
-  ]).then(([d, m]) => new Promise((res, rej) => { const i = new Image(); i.onload = () => { D = d; tiles = m; atlas = i; res(); }; i.onerror = () => rej(new Error('atlas')); i.src = '/timelapse/tiles.webp?v=' + m.v; }));
+  ]).then(async ([d, m]) => {
+    // growth steps come as [gap, picture*4+kind, ...]: turn each plant period into absolute times + codes
+    for (const row of m.art) for (let p = 2; p < row.length; p++) {
+      const f = row[p], n = f.length >> 1, T = new Int32Array(n), C = new Int32Array(n); let at = 0;
+      for (let k = 0; k < n; k++) { at += f[2 * k]; T[k] = at; C[k] = f[2 * k + 1]; }
+      row[p] = { t: T, c: C };
+    }
+    D = d; tiles = m; sheets = []; ready = [];
+    if (!(await loadSheet(0))) throw new Error('atlas');
+  });
   loading.catch(() => { loading = null; });
   return loading;
 }
-// the picture to show for token j: seed, plant (which growth: pc = how many times it has been planted so far) or spirit
-function artFor(j, s, pc) {
-  const r = tiles.art[j];
-  return s === 0 ? r[0] : s === 2 ? r[1] : (r[1 + Math.max(1, pc)] ?? r[r.length - 1]);
+// the rest of the pictures load quietly once the garden is up; tiles use the latest picture whose sheet has arrived
+let rest = null;
+function loadRest() {
+  if (rest || !tiles) return; rest = (async () => {
+    for (let n = 1; n < tiles.sheets; n++) { if (!root) break; if (ready[n] || await loadSheet(n)) { aidx.fill(-9); if (root && art) { update('jump'); if (focus) renderFocus(); } } }
+  })();
+}
+const isReady = (ai) => ai >= 0 && ready[(ai / tiles.per) | 0] === true;
+// the picture to show for token j at time tt: seed, plant (pc = how many times it has been planted so far; the growth step
+// reached by tt, with its fade state in kindA[j]) or spirit
+function artFor(j, s, pc, tt) {
+  const r = tiles.art[j]; kindA[j] = 0;
+  if (s === 0) return isReady(r[0]) ? r[0] : -1;
+  if (s === 2) return isReady(r[1]) ? r[1] : -1;
+  const p = r[1 + Math.max(1, pc)]; if (!p || !p.t.length) return -1;
+  let lo = 0, hi = p.t.length - 1, k = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (p.t[m] <= tt) { k = m; lo = m + 1; } else hi = m - 1; }
+  while (k >= 0 && !isReady(p.c[k] >> 2)) k--;
+  if (k < 0) return -1;
+  kindA[j] = p.c[k] & 3; return p.c[k] >> 2;
 }
 function stageAt(a, tt) {
   if (tt < a[0]) return [-1, -Infinity, 0];
@@ -95,7 +127,7 @@ function paintShell() {
           <div class="tl-row"><button type="button" class="tl-btn" id="tlClip">Record clip</button><button type="button" class="tl-btn ghost" id="tlImg">Share image</button></div>
           <div class="tl-out" id="tlOut" hidden></div>
         </div>
-        <p class="tl-foot">Every change happens at its real time, read from the Pockets contract on-chain, and every tile is that Pocket's own picture from that moment. A plant shows how it looked at the end of that growth. Times are in your local time unless you switch to UTC.</p>
+        <p class="tl-foot">Every change happens at its real time, read from the Pockets contract on-chain, and every tile is that Pocket's own picture from that moment, a new one at each growth step and when it fades or wilts. Times are in your local time unless you switch to UTC.</p>
       </aside>
     </div>
     <p class="tl-foot tl-foot-bot">A free Pocket Viewer tool. Unofficial, not affiliated with Pocket Pad. <a href="#/soil">Back to Pocket Viewer</a></p>
@@ -160,10 +192,10 @@ function drawTile(j, s, ai, c = bg, scale = 1, alpha = 1) {
     else if (cell >= 8) { c.fillStyle = 'rgba(255,236,210,.05)'; c.fillRect(x + cell / 2 - 1, y + cellH / 2 - 1, 2, 2); }
     return;
   }
-  const T = tiles, sx = (ai % T.cols) * T.w, sy = Math.floor(ai / T.cols) * T.h;
+  const T = tiles, li = ai % T.per, sx = (li % T.cols) * T.w, sy = Math.floor(li / T.cols) * T.h;
   const w = (cell - gap * 2) * scale, h = (cellH - gap * 2) * scale, dx = x + cell / 2 - w / 2, dy = y + cellH - gap - h;
   c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.globalAlpha = alpha;
-  c.drawImage(atlas, sx, sy, T.w, T.h, dx, dy, w, h);
+  c.drawImage(sheets[(ai / T.per) | 0], sx, sy, T.w, T.h, dx, dy, w, h);
   c.globalAlpha = 1;
   if (s > 0 && scale === 1) { c.strokeStyle = RIM[s]; c.lineWidth = 1; c.strokeRect(x + gap + 0.5, y + gap + 0.5, cell - gap * 2 - 1, cellH - gap * 2 - 1); }
 }
@@ -180,9 +212,12 @@ function update(mode) {
   const now = performance.now();
   for (let j = 0; j < N; j++) {
     const [s, , pc] = stageAt(D.tok[j], t);
-    const ai = s < 0 ? -1 : artFor(j, s, pc);
+    const ai = s < 0 ? -1 : artFor(j, s, pc, t);
     if (s === stage[j] && ai === aidx[j]) continue;
     const old = stage[j], oldAi = aidx[j]; stage[j] = s; aidx[j] = ai;
+    if (s === old && s === 1 && mode === 'anim' && oldAi >= 0 && ai >= 0 && cell >= 6) { // the plant's picture changed: it grew, or faded / recovered
+      fx.push({ j, kind: kindA[j] === 0 ? 'grow' : 'fade', from: s, fromAi: oldAi, toAi: ai, start: now }); if (fx.length > 420) fx.splice(0, fx.length - 420);
+    }
     if (s !== old) { if (old >= 0) counts[old]--; if (s >= 0) counts[s]++; }
     if (bg) drawTile(j, s, ai);
     if (mode === 'anim' && old > -2 && s !== old) {
@@ -269,6 +304,19 @@ function drawFx(f, now) {
     g.fillStyle = 'rgba(255,236,190,' + (a * 0.5).toFixed(3) + ')'; g.fillRect(cx - cell * 0.08, y + cellH * (0.15 + 0.5 * ease(p / 0.7)), cell * 0.16, cell * 0.16);
     return;
   }
+  if (f.kind === 'grow') {   // a growth step: the new picture swells a touch and settles, with a soft green lift
+    if (p > 0.7) return; const q = p / 0.7, a = 1 - q, pop = 1 + 0.2 * Math.sin(Math.min(1, q * 1.7) * Math.PI) * a;
+    g.save(); g.globalCompositeOperation = 'lighter';
+    const gr = g.createRadialGradient(cx, cy + cellH * 0.1, 0, cx, cy + cellH * 0.1, cell * 1.05); gr.addColorStop(0, 'rgba(160,240,120,' + (a * 0.32).toFixed(3) + ')'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr; g.fillRect(cx - cell * 1.1, cy - cell, cell * 2.2, cell * 2.2); g.restore();
+    if (pop > 1.01) { g.save(); drawTile(f.j, 1, f.toAi, g, pop, 1); g.restore(); }
+    return;
+  }
+  if (f.kind === 'fade') {   // thirsty / wilting (or back to healthy): cross-fade from the previous picture
+    if (p > 0.6) return; const a = 1 - ease(p / 0.6);
+    g.save(); drawTile(f.j, 1, f.fromAi, g, 1, a); g.restore();
+    return;
+  }
   if (f.kind === 'reset') {
     if (p > 1.1) return; const a = 1 - p / 1.1;
     g.save(); drawTile(f.j, 1, f.fromAi, g, 1 - 0.45 * ease(p / 0.8), a * 0.85); g.restore();
@@ -330,6 +378,7 @@ function drawGraph() {
 }
 
 // ------------------------------------------------------------------------------------------------ HUD
+function fmtD(tt) { return fmt(tt, { hour: undefined, minute: undefined, year: undefined }).replace(/ UTC$/, ''); }
 function fmt(tt, opts) {
   const d = new Date((D.t0 + tt) * 1000);
   return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', ...(useUTC ? { timeZone: 'UTC' } : {}), ...opts }).format(d) + (useUTC ? ' UTC' : '');
@@ -387,14 +436,30 @@ function setFocus(q, push) {
   $('#tlQ', root).value = focus.type === 'id' ? '#' + focus.id : focus.addr;
   renderFocus(); kick();
 }
+const KIND = ['', 'Thirsty · fading', 'Wilting', 'Critical'];
 function eventsOf(id) {
   const a = D.tok[id - 1], row = tiles.art[id - 1]; let pc = 0; const out = [{ k: 'mint', t: a[0], label: 'Minted as a Seed', ai: row[0] }];
-  for (let k = 1; k < a.length; k += 2) { if (a[k] === 1) pc++; out.push({ k: ['', 'plant', 'reset', 'spirit'][a[k]], t: a[k + 1], ai: a[k] === 1 ? row[1 + pc] : a[k] === 2 ? row[0] : row[1], label: a[k] === 1 ? 'Planted · first water' : a[k] === 2 ? 'Back to a Seed · reset when it changed hands' : 'Became a Spirit' }); }
+  for (let k = 1; k < a.length; k += 2) {
+    const kind = a[k];
+    if (kind === 1) pc++;
+    const p = kind === 1 ? row[1 + pc] : null;
+    const steps = p ? Array.from(p.t, (tt, q) => ({ t: tt, ai: p.c[q] >> 2, kind: p.c[q] & 3 })) : null;
+    out.push({ k: ['', 'plant', 'reset', 'spirit'][kind], t: a[k + 1], ai: kind === 1 ? (steps && steps.length ? steps[0].ai : -1) : kind === 2 ? row[0] : row[1], steps,
+      label: kind === 1 ? 'Planted · first water' : kind === 2 ? 'Back to a Seed · reset when it changed hands' : 'Became a Spirit' });
+  }
   return out;
 }
-function thumb(ai) {
-  if (ai == null || ai < 0) return '<i class="tl-th"></i>';
-  return '<i class="tl-th" style="background-image:url(/timelapse/tiles.webp?v=' + tiles.v + ');background-size:' + tiles.cols * tiles.w + 'px auto;background-position:-' + (ai % tiles.cols) * tiles.w + 'px -' + Math.floor(ai / tiles.cols) * tiles.h + 'px"></i>';
+function thumb(ai, sc = 1) {
+  if (ai == null || ai < 0) return '<i class="tl-th" style="--sc:' + sc + '"></i>';
+  const T = tiles, n = (ai / T.per) | 0, li = ai % T.per;
+  return '<i class="tl-th" style="--sc:' + sc + ';background-image:url(' + sheetUrl(n) + ');background-size:' + T.cols * T.w * sc + 'px auto;background-position:-' + (li % T.cols) * T.w * sc + 'px -' + Math.floor(li / T.cols) * T.h * sc + 'px"></i>';
+}
+function growRow(e) {
+  const st = e.steps; if (!st || st.length < 2) return '';
+  const end = e.end;
+  const grew = st.filter((x) => x.kind === 0).length - 1;
+  return '<div class="tl-grow" role="group" aria-label="Growth steps"><span class="tl-grow-h">' + (grew > 0 ? grew + ' growth step' + (grew === 1 ? '' : 's') : 'Fades') + ' · tap one to jump</span><div class="tl-strip">' +
+    st.slice(1).map((x) => '<button type="button" data-t="' + x.t + '" data-kind="' + x.kind + '" title="' + (KIND[x.kind] || 'Growth step') + ' · ' + fmt(x.t) + '">' + thumb(x.ai, 0.7) + '<time>' + fmtD(x.t) + '</time>' + (x.kind ? '<em>' + (x.kind === 1 ? 'thirsty' : x.kind === 2 ? 'wilting' : 'critical') + '</em>' : '') + '</button>').join('') + '</div></div>';
 }
 function renderFocus() {
   const el = $('#tlFocus', root); if (!focus) { el.hidden = true; return; }
@@ -402,8 +467,8 @@ function renderFocus() {
   if (focus.type === 'id') {
     const ev = eventsOf(focus.id), now = stageAt(D.tok[focus.id - 1], tMax)[0];
     el.innerHTML = `<div class="tl-fhead"><b>Pocket #${focus.id}</b><span class="tl-pill" data-s="${now}">${NAME[now]} today</span><button type="button" class="tl-x" data-clear aria-label="Stop following">×</button></div>
-      <ol class="tl-events">${ev.map((e) => `<li data-k="${e.k}"><button type="button" data-t="${e.t}">${thumb(e.ai)}<span>${e.label}</span><time>${fmt(e.t)}</time></button></li>`).join('')}</ol>
-      <p class="tl-fnote">Each picture is how this Pocket looked then. Tap a moment to jump there.</p>`;
+      <ol class="tl-events">${ev.map((e) => `<li data-k="${e.k}"><button type="button" data-t="${e.t}">${thumb(e.ai)}<span>${e.label}</span><time>${fmt(e.t)}</time></button>${growRow(e)}</li>`).join('')}</ol>
+      <p class="tl-fnote">Each picture is how this Pocket looked then, step by step as it was watered. Tap a moment to jump there.</p>`;
   } else {
     const c = [0, 0, 0]; for (const id of focus.ids) c[stageAt(D.tok[id - 1], tMax)[0]]++;
     const short = focus.addr.slice(0, 6) + '…' + focus.addr.slice(-4);
@@ -501,7 +566,7 @@ export async function openTimelapse(c, arg) {
   for (let i = 0; i < 40 && !ctx.byId().size; i++) await new Promise((r) => setTimeout(r, 100));
   if (!art) { art = true; prep(); t = tMin; stage.fill(-2); aidx.fill(-9); counts = [0, 0, 0]; update('jump'); }
   $('#tlBusy', root)?.remove();
-  resize(); hud();
+  resize(); hud(); loadRest();
   if (arg) setFocus(arg, false); else if (focus) setFocus(null, false);
   if (!openTimelapse.auto) { openTimelapse.auto = true; setTimeout(() => { if (root && !playing && t <= tMin) play(); }, 600); }
 }
@@ -510,7 +575,7 @@ export function closeTimelapse() {
   if (rec) { try { rec.mr.stop(); } catch {} rec = null; }
   ro?.disconnect(); ro = null;
   if (root) root.innerHTML = '';
-  root = null; base = null; cv = null; opened++; fx = []; moment = null; openTimelapse.auto = false;
+  rest = null; root = null; base = null; cv = null; opened++; fx = []; moment = null; openTimelapse.auto = false;
   stage.fill(-2); aidx.fill(-9); counts = [0, 0, 0]; art = null; focus = null; focusSet = null;
 }
 export const version = V;
