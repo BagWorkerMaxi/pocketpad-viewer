@@ -46,6 +46,7 @@ rewrites from `/ar/pocket-<id>.usdz` and `.glb`. The daily refresh rebuilds and 
 ## Commands
 ```
 npm run dev        # local server on :8787 (serves public/ and runs api/*.js)
+npm run timelapse  # incremental: dated stage changes (mint, plant, reset, spirit) for every Pocket from public chain logs -> public/data/timelapse.json (add --full to rebuild)
 npm run snapshot   # refetch everything into data/raw.json and rebuild public/data/snapshot.json (~6 min) + rebuild atlases
 vercel deploy --prod   # deploy (Vercel Hobby, free). api/*.js become serverless functions.
 ```

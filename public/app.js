@@ -429,9 +429,37 @@ function setMosaic(on) {
     .catch(() => { if (el) el.innerHTML = '<p class="bn-err">Could not load the photo mosaic. <a href="#/soil">Back to the almanac</a></p>'; });
 }
 
+let tlOn = false, tlMod = null;
+function setTimelapse(on, arg) {
+  const el = $('#timelapse');
+  if (!on) {
+    if (!tlOn) return;
+    tlOn = false;
+    if (el) el.hidden = true;
+    document.body.classList.remove('tl-on');
+    tlMod?.closeTimelapse?.();
+    return;
+  }
+  const was = tlOn;
+  tlOn = true;
+  if (el) el.hidden = false;
+  document.body.classList.add('tl-on');
+  closeDetail(true);
+  document.body.dataset.view = 'soil';
+  $('#title').textContent = 'Garden Timelapse';
+  $('#eyebrow').textContent = 'Free · No sign-in';
+  $('#tagline').textContent = 'Watch all 2,500 Pockets grow from mint day to today. Every Seed, Plant and Spirit changes at the exact moment it did on-chain.';
+  document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', 'false'));
+  document.querySelector('meta[name=theme-color]').content = '#1a110b';
+  if (was && tlMod) { tlMod.openTimelapse({ byId: () => S.byId }, arg); return; }
+  import('./timelapse.js?v=20261209tl1').then((m) => { tlMod = m; if (!tlOn) return; m.openTimelapse({ byId: () => S.byId }, arg); })
+    .catch(() => { if (el) el.innerHTML = '<p class="bn-err">Could not load the timelapse. <a href="#/soil">Back to Pocket Viewer</a></p>'; });
+}
+
 let walletReturn = ''; // the exact wallet card you left from, so closing a Pocket opened from a wallet lands back on that card
 function route(e) {
   if (mosaicOn && !/^#\/?mosaic(?:[/?]|$)/i.test(location.hash)) { setMosaic(false); document.body.dataset.view = S.view; setView(S.view); }
+  if (tlOn && !/^#\/?timelapse(?:[/?]|$)/i.test(location.hash)) { setTimelapse(false); document.body.dataset.view = S.view; setView(S.view); }
   const old = e && e.oldURL ? e.oldURL.slice(e.oldURL.indexOf('#')) : '';
   const wdm = location.hash.match(/^#\/?world(?:\/([^/?#]*))?\/?(?:\?([^#]*))?$/i) || (/^#\/?world(?:[/?]|$)/i.test(location.hash) ? [location.hash, '!', ''] : null);
   if (wdm) {
@@ -477,6 +505,20 @@ function route(e) {
   const mm = location.hash.match(/^#\/?meme(?:\/(\d+))?/);
   if (mm) { if (bannerOn) setBanner(false); setMeme(true, mm[1] ? Number(mm[1]) : null); return; }
   if (memeOn) { setMeme(false); document.body.dataset.view = S.view; setView(S.view); }
+  const tlm = location.hash.match(/^#\/?timelapse(?:\/([^/?#]*))?\/?$/i) || (/^#\/?timelapse(?:[/?]|$)/i.test(location.hash) ? [location.hash, ''] : null);
+  if (tlm) {
+    if (worldOn) { setWorld(false); wrappedBack = ''; }
+    if (wrappedOn) setWrapped(false);
+    if (gameOn) setGame(false);
+    if (memeOn) setMeme(false);
+    if (bannerOn) setBanner(false);
+    if (mosaicOn) setMosaic(false);
+    if (!S.list.length) { document.body.dataset.view = S.view; setView(S.view); }
+    closeDetail(true);
+    let a = tlm[1] || ''; try { a = decodeURIComponent(a); } catch {}
+    setTimelapse(true, a || null);
+    return;
+  }
   if (/^#\/?mosaic(?:[/?]|$)/i.test(location.hash)) {
     if (worldOn) { setWorld(false); wrappedBack = ''; }
     if (wrappedOn) setWrapped(false);

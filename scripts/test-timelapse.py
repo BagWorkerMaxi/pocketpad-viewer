@@ -1,0 +1,62 @@
+# Local check of the Garden Timelapse page: screenshots + console errors. Usage: python3 scripts/test-timelapse.py http://127.0.0.1:8851
+import sys, asyncio, os
+from playwright.async_api import async_playwright
+BASE = sys.argv[1] if len(sys.argv) > 1 else 'http://127.0.0.1:8787'
+OUT = sys.argv[2] if len(sys.argv) > 2 else '/workspace/wrapped-samples/timelapse'
+os.makedirs(OUT, exist_ok=True)
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox', '--autoplay-policy=no-user-gesture-required'])
+        errs = []
+        def hook(pg, tag):
+            pg.on('console', lambda m: errs.append(tag + ' console: ' + m.text) if m.type == 'error' else None)
+            pg.on('pageerror', lambda e: errs.append(tag + ' pageerror: ' + str(e)))
+        ctx = await b.new_context(viewport={'width': 1440, 'height': 900}, accept_downloads=True)
+        pg = await ctx.new_page(); hook(pg, 'desktop')
+        await pg.goto(BASE + '/#/timelapse', wait_until='networkidle')
+        await pg.wait_for_selector('#tlView'); await pg.wait_for_timeout(2500)
+        await pg.screenshot(path=f'{OUT}/desktop-top.png')
+        await pg.evaluate("window.scrollTo(0, document.querySelector('#tlWrap').getBoundingClientRect().top + scrollY - 14)")
+        await pg.focus('#tlScrub'); await pg.keyboard.press('Home')
+        await pg.wait_for_selector('#tlMoment.on', timeout=60000); await pg.wait_for_timeout(1300)
+        await pg.screenshot(path=f'{OUT}/desktop-first-spirit.png')
+        await pg.wait_for_timeout(9000)
+        await pg.screenshot(path=f'{OUT}/desktop-mid-playback.png')
+        print('date mid', await pg.text_content('#tlDate'), [await pg.text_content(f'#tlC{i}') for i in range(3)])
+        await pg.wait_for_function("document.querySelector('#tlDay').textContent.includes('today')", timeout=90000)
+        print('end', await pg.text_content('#tlDate'), [await pg.text_content(f'#tlC{i}') for i in range(3)])
+        await pg.goto(BASE + '/#/timelapse/949'); await pg.wait_for_timeout(3000)
+        await pg.evaluate("window.scrollTo(0, document.querySelector('#tlWrap').getBoundingClientRect().top + scrollY - 14)"); await pg.wait_for_timeout(800)
+        await pg.screenshot(path=f'{OUT}/desktop-focus-949.png')
+        print('focus', (await pg.text_content('#tlFocus'))[:200])
+        await pg.click('#tlFocus [data-k=plant] button'); await pg.wait_for_timeout(1500)
+        await pg.screenshot(path=f'{OUT}/desktop-focus-949-jump.png')
+        await pg.fill('#tlQ', '0x41a7e26c8dad2328e1c65c9f88778bf0a05a45d8'); await pg.click('#tlForm button[type=submit]'); await pg.wait_for_timeout(2000)
+        await pg.screenshot(path=f'{OUT}/desktop-focus-wallet.png')
+        await pg.click('#tlImg'); await pg.wait_for_selector('#tlOut img'); await pg.wait_for_timeout(500)
+        await pg.screenshot(path=f'{OUT}/desktop-share-image-panel.png')
+        src = await pg.get_attribute('#tlOut img', 'src')
+        data = await pg.evaluate("async (u) => { const b = await (await fetch(u)).blob(); return await new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(b); }); }", src)
+        import base64; open(f'{OUT}/share-image.png', 'wb').write(base64.b64decode(data.split(',')[1]))
+        await pg.click('#tlClip'); await pg.wait_for_timeout(9000)
+        await pg.screenshot(path=f'{OUT}/desktop-recording.png')
+        await pg.wait_for_selector('#tlOut video', timeout=90000)
+        vsrc = await pg.get_attribute('#tlOut video', 'src')
+        data = await pg.evaluate("async (u) => { const b = await (await fetch(u)).blob(); return await new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(b); }); }", vsrc)
+        open(f'{OUT}/clip.webm', 'wb').write(base64.b64decode(data.split(',')[1]))
+        await ctx.close()
+        m = await b.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
+        pg = await m.new_page(); hook(pg, 'mobile')
+        await pg.goto(BASE + '/#/timelapse', wait_until='networkidle'); await pg.wait_for_timeout(2000)
+        await pg.screenshot(path=f'{OUT}/mobile-top.png')
+        await pg.evaluate("window.scrollTo(0, document.querySelector('#tlWrap').getBoundingClientRect().top + scrollY - 14)"); await pg.wait_for_timeout(9000)
+        await pg.screenshot(path=f'{OUT}/mobile-playback.png')
+        await pg.goto(BASE + '/#/timelapse/101'); await pg.wait_for_timeout(2500)
+        await pg.evaluate("document.querySelector('#tlFocus').scrollIntoView({block:'center'})"); await pg.wait_for_timeout(600)
+        await pg.screenshot(path=f'{OUT}/mobile-focus-101.png')
+        # nav to another page and back: no leftovers
+        await pg.goto(BASE + '/#/mosaic'); await pg.wait_for_timeout(1200); await pg.goto(BASE + '/#/soil'); await pg.wait_for_timeout(1200)
+        print('timelapse hidden after leaving:', await pg.evaluate("document.querySelector('#timelapse').hidden"))
+        await b.close()
+        print('ERRORS', len(errs)); [print(' ', e) for e in errs[:20]]
+asyncio.run(main())

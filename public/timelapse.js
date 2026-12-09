@@ -1,0 +1,520 @@
+// Garden Timelapse: all 2,500 Pockets growing from mint day to today, each tile changing stage at the
+// moment it really did on-chain (public chain logs, see scripts/timelapse.mjs). Canvas only, free, no sign-in.
+const V = '20261209tl1';
+const $ = (s, el = document) => el.querySelector(s);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const ease = (x) => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
+const N = 2500, COLS = 50;
+const SPEEDS = [0.5, 1, 2, 4];
+const DAY = 86400;
+const BASE_RATE = DAY / 1.25; // sim seconds per real second at 1x: about 1.25 s per day
+const COL = { seed: '#c79a62', plant: '#8fd46a', spirit: '#ffd27a' };
+const NAME = ['Seed', 'Plant', 'Spirit'];
+
+let root = null, ctx = null, opened = 0;
+let D = null, tiles = null, atlas = null, loading = null;
+let tMin = 0, tMax = 0, t = 0, playing = false, speed = 1, last = 0, raf = 0, useUTC = false;
+let stage = new Int8Array(N).fill(-2), counts = [0, 0, 0], art = null;
+let cv = null, g = null, base = null, bg = null, W = 0, cell = 0, ox = 0, dpr = 1, ro = null;
+let fx = [], cam = { s: 1, x: 0.5, y: 0.5 }, camT = { s: 1, x: 0.5, y: 0.5 };
+let first = null, mintEnd = 0, moment = null, momentDone = false, mintToast = false;
+let focus = null, focusSet = null, hoverJ = -1;
+let graph = null, gctx = null, samples = null, drag = false;
+let rec = null;
+
+// ------------------------------------------------------------------------------------------------ data
+function loadAll() {
+  if (loading) return loading;
+  loading = Promise.all([
+    fetch('/data/timelapse.json').then((r) => { if (!r.ok) throw new Error('timelapse'); return r.json(); }),
+    fetch('/mosaic/tiles.json').then((r) => { if (!r.ok) throw new Error('tiles'); return r.json(); }),
+    new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('atlas')); i.src = '/mosaic/tiles.webp'; }),
+  ]).then(([d, m, im]) => { D = d; tiles = m; atlas = im; });
+  loading.catch(() => { loading = null; });
+  return loading;
+}
+// which atlas tile to show for token j in stage s. Only today's art is public, so an earlier stage borrows
+// a same-kind Pocket that is in that stage today (falls back to any Pocket in that stage).
+function buildArt() {
+  const byId = ctx.byId();
+  const idx = new Map(tiles.ids.map((id, k) => [id, k]));
+  const pools = [new Map(), new Map(), new Map()], any = [[], [], []];
+  tiles.ids.forEach((id, k) => { const s = tiles.stage[k]; const sp = byId.get(id)?.sp ?? -1; if (!pools[s].has(sp)) pools[s].set(sp, []); pools[s].get(sp).push(k); any[s].push(k); });
+  art = [new Int16Array(N), new Int16Array(N), new Int16Array(N)];
+  for (let j = 0; j < N; j++) {
+    const id = j + 1, own = idx.get(id) ?? 0, cur = tiles.stage[own], sp = byId.get(id)?.sp ?? -1;
+    for (let s = 0; s < 3; s++) {
+      if (s === cur) { art[s][j] = own; continue; }
+      const pool = pools[s].get(sp) || any[s] || []; art[s][j] = pool.length ? pool[(id * 7919) % pool.length] : own;
+    }
+  }
+}
+function stageAt(a, tt) {
+  if (tt < a[0]) return [-1, -Infinity];
+  let s = 0, at = a[0];
+  for (let k = 1; k < a.length; k += 2) { if (a[k + 1] > tt) break; s = a[k] === 1 ? 1 : a[k] === 2 ? 0 : 2; at = a[k + 1]; }
+  return [s, at];
+}
+function prep() {
+  tMax = D.t1 - D.t0; tMin = -2 * 3600;
+  let fs = null, me = 0;
+  D.tok.forEach((a, j) => { me = Math.max(me, a[0]); for (let k = 1; k < a.length; k += 2) if (a[k] === 3 && (!fs || a[k + 1] < fs.t)) fs = { j, t: a[k + 1] }; });
+  first = fs; mintEnd = me;
+  samples = [];
+  const S = 360;
+  for (let i = 0; i <= S; i++) { const tt = tMin + (tMax - tMin) * i / S; const c = [0, 0, 0]; for (const a of D.tok) { const s = stageAt(a, tt)[0]; if (s >= 0) c[s]++; } samples.push(c); }
+}
+
+// ------------------------------------------------------------------------------------------------ shell
+function paintShell() {
+  root.innerHTML = `
+  <div class="tl-shell">
+    <div class="tl-stage">
+      <div class="tl-view-col">
+        <div class="tl-wrap" id="tlWrap">
+          <canvas class="tl-view" id="tlView" aria-label="All 2,500 Pockets as a garden, changing stage over time"></canvas>
+          <div class="tl-hud tl-hud-top">
+            <div class="tl-when"><b id="tlDate">Loading the garden…</b><span id="tlDay"></span></div>
+            <button type="button" class="tl-tz" id="tlTz" aria-pressed="false" title="Show times in UTC">Local</button>
+          </div>
+          <div class="tl-hud tl-hud-bot" aria-live="off">
+            <span class="tl-ct" data-s="0"><i></i><b id="tlC0">0</b> Seeds</span>
+            <span class="tl-ct" data-s="1"><i></i><b id="tlC1">0</b> Plants</span>
+            <span class="tl-ct" data-s="2"><i></i><b id="tlC2">0</b> Spirits</span>
+          </div>
+          <div class="tl-moment" id="tlMoment" hidden></div>
+          <div class="tl-toast" id="tlToast" hidden></div>
+          <div class="tl-chip" id="tlChip" hidden></div>
+          <div class="tl-rec" id="tlRecBadge" hidden><span></span>Recording</div>
+          <div class="tl-busy" id="tlBusy"><span></span></div>
+        </div>
+        <div class="tl-transport">
+          <button type="button" class="tl-play" id="tlPlay" aria-label="Play">${ICON.play}</button>
+          <div class="tl-scrub" id="tlScrub" role="slider" tabindex="0" aria-label="Time" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><canvas id="tlGraph"></canvas></div>
+          <div class="tl-speed" role="group" aria-label="Speed">${SPEEDS.map((s) => `<button type="button" data-sp="${s}" aria-pressed="${s === 1}">${s}×</button>`).join('')}</div>
+        </div>
+      </div>
+      <aside class="tl-panel" aria-label="Timelapse controls">
+        <form class="tl-ctl" id="tlForm" autocomplete="off">
+          <label class="tl-lab" for="tlQ">Follow a Pocket or a wallet</label>
+          <div class="tl-row"><input id="tlQ" inputmode="text" placeholder="Pocket # or 0x… wallet" spellcheck="false"><button type="submit" class="tl-btn">Go</button></div>
+          <span class="tl-err" id="tlErr" role="alert"></span>
+        </form>
+        <div class="tl-focus" id="tlFocus" hidden></div>
+        <div class="tl-actions">
+          <span class="tl-lab">Share it</span>
+          <div class="tl-row"><button type="button" class="tl-btn" id="tlClip">Record clip</button><button type="button" class="tl-btn ghost" id="tlImg">Share image</button></div>
+          <div class="tl-out" id="tlOut" hidden></div>
+        </div>
+        <p class="tl-foot">Every change happens at its real time, read from the Pockets contract on-chain. Times are in your local time unless you switch to UTC. Only today's art is public, so earlier stages borrow a Pocket of the same kind.</p>
+      </aside>
+    </div>
+    <p class="tl-foot tl-foot-bot">A free Pocket Viewer tool. Unofficial, not affiliated with Pocket Pad. <a href="#/soil">Back to Pocket Viewer</a></p>
+  </div>`;
+  cv = $('#tlView', root); g = cv.getContext('2d');
+  graph = $('#tlGraph', root); gctx = graph.getContext('2d');
+  $('#tlPlay', root).addEventListener('click', () => { if (rec) return; playing ? pause() : play(); });
+  $('#tlTz', root).addEventListener('click', (e) => { useUTC = !useUTC; e.currentTarget.textContent = useUTC ? 'UTC' : 'Local'; e.currentTarget.setAttribute('aria-pressed', String(useUTC)); hud(); if (focus) renderFocus(); });
+  root.querySelectorAll('[data-sp]').forEach((b) => b.addEventListener('click', () => { speed = Number(b.dataset.sp); root.querySelectorAll('[data-sp]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); }));
+  $('#tlForm', root).addEventListener('submit', (e) => { e.preventDefault(); const q = $('#tlQ', root).value.trim(); if (!q) { setFocus(null, true); return; } setFocus(q, true); });
+  $('#tlClip', root).addEventListener('click', recordClip);
+  $('#tlImg', root).addEventListener('click', shareImage);
+  const sc = $('#tlScrub', root);
+  const seek = (e) => { const r = sc.getBoundingClientRect(); setT(tMin + (tMax - tMin) * clamp((e.clientX - r.left) / r.width, 0, 1), true); };
+  sc.addEventListener('pointerdown', (e) => { if (rec) return; drag = true; sc.setPointerCapture(e.pointerId); seek(e); });
+  sc.addEventListener('pointermove', (e) => { if (drag) seek(e); });
+  sc.addEventListener('pointerup', () => { drag = false; });
+  sc.addEventListener('pointercancel', () => { drag = false; });
+  sc.addEventListener('keydown', (e) => {
+    if (rec) return;
+    const step = e.shiftKey ? DAY : DAY / 4;
+    if (e.key === 'ArrowRight') { e.preventDefault(); setT(t + step, true); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); setT(t - step, true); }
+    else if (e.key === 'Home') { e.preventDefault(); setT(tMin, true); }
+    else if (e.key === 'End') { e.preventDefault(); setT(tMax, true); }
+    else if (e.key === ' ') { e.preventDefault(); playing ? pause() : play(); }
+  });
+  cv.addEventListener('pointermove', onHover);
+  cv.addEventListener('pointerleave', () => { hoverJ = -1; $('#tlChip', root).hidden = true; });
+  cv.addEventListener('click', (e) => { const j = tileAt(e); if (j >= 0) { setFocus(String(j + 1), true); } });
+  ro = new ResizeObserver(() => resize()); ro.observe($('#tlWrap', root)); ro.observe(sc);
+}
+const ICON = {
+  play: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z" fill="currentColor"/></svg>',
+  replay: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 5a7 7 0 1 1-6.6 4.7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M4.5 4.5v5h5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+};
+
+// ------------------------------------------------------------------------------------------------ layout + base layer
+function resize() {
+  if (!cv || !D) return;
+  const wrap = $('#tlWrap', root); const css = wrap.clientWidth; if (!css) return;
+  dpr = Math.min(2, window.devicePixelRatio || 1);
+  W = Math.round(css * dpr); cv.width = W; cv.height = W;
+  cell = Math.floor(W / COLS); ox = Math.floor((W - cell * COLS) / 2);
+  base = document.createElement('canvas'); base.width = W; base.height = W;
+  bg = base.getContext('2d');
+  bg.fillStyle = '#120b07'; bg.fillRect(0, 0, W, W);
+  for (let j = 0; j < N; j++) drawTile(j, stage[j]);
+  const r = graph.parentElement.getBoundingClientRect();
+  graph.width = Math.round(r.width * dpr); graph.height = Math.round(r.height * dpr);
+  drawGraph(); kick();
+}
+function tileXY(j) { return [ox + (j % COLS) * cell, ox + Math.floor(j / COLS) * cell]; }
+const PLOT = ['#2a1b11', '#16291a', '#2d2214'];
+function drawTile(j, s, c = bg, scale = 1, alpha = 1) {
+  const [x, y] = tileXY(j), gap = cell >= 10 ? 1 : 0;
+  c.fillStyle = s < 0 ? '#160e09' : PLOT[s];
+  c.fillRect(x + gap, y + gap, cell - gap * 2, cell - gap * 2);
+  if (s < 0) { if (cell >= 8) { c.fillStyle = 'rgba(255,236,210,.05)'; c.fillRect(x + cell / 2 - 1, y + cell / 2 - 1, 2, 2); } return; }
+  if (s === 2) { const gr = c.createRadialGradient(x + cell / 2, y + cell / 2, 0, x + cell / 2, y + cell / 2, cell * 0.62); gr.addColorStop(0, 'rgba(255,214,130,.7)'); gr.addColorStop(1, 'rgba(255,214,130,0)'); c.fillStyle = gr; c.fillRect(x, y, cell, cell); }
+  else if (s === 1) { const gr = c.createRadialGradient(x + cell / 2, y + cell * 0.8, 0, x + cell / 2, y + cell * 0.8, cell * 0.55); gr.addColorStop(0, 'rgba(150,226,108,.42)'); gr.addColorStop(1, 'rgba(143,212,106,0)'); c.fillStyle = gr; c.fillRect(x, y, cell, cell); }
+  const k = art[s][j], T = tiles.tile, sx = (k % tiles.cols) * T, sy = Math.floor(k / tiles.cols) * T;
+  const d = (cell - gap * 2) * scale, dx = x + cell / 2 - d / 2, dy = y + cell - gap - d;
+  c.imageSmoothingEnabled = cell < T; c.globalAlpha = alpha * (s === 0 ? 0.88 : 1);
+  c.drawImage(atlas, sx, sy, T, T, dx, dy, d, d);
+  c.globalAlpha = 1;
+}
+
+// ------------------------------------------------------------------------------------------------ time
+function setT(nt, user) {
+  const prev = t; t = clamp(nt, tMin, tMax);
+  if (user && first && t < first.t) momentDone = false;
+  if (user && t < mintEnd) mintToast = false;
+  update(Math.abs(t - prev) < DAY * 0.6 && !user ? 'anim' : user && Math.abs(t - prev) < DAY / 3 ? 'anim' : 'jump');
+  kick();
+}
+function update(mode) {
+  const now = performance.now();
+  for (let j = 0; j < N; j++) {
+    const s = stageAt(D.tok[j], t)[0];
+    if (s === stage[j]) continue;
+    const old = stage[j]; stage[j] = s;
+    if (old > -2) { if (old >= 0) counts[old]--; }
+    if (s >= 0) counts[s]++;
+    if (bg) drawTile(j, s);
+    if (mode === 'anim' && old > -2) {
+      const kind = s === -1 ? null : old === -1 ? 'mint' : s === 1 ? 'plant' : s === 2 ? 'spirit' : 'reset';
+      if (kind) { fx.push({ j, kind, from: old, start: now }); if (fx.length > 420) fx.splice(0, fx.length - 420); }
+    }
+  }
+  hud();
+}
+function play() {
+  if (!D) return;
+  if (t >= tMax - 1) { setT(tMin, true); momentDone = false; mintToast = false; }
+  playing = true; last = performance.now(); $('#tlPlay', root).innerHTML = ICON.pause; $('#tlPlay', root).setAttribute('aria-label', 'Pause'); kick();
+}
+function pause() {
+  playing = false; if (!root) return; const b = $('#tlPlay', root); b.innerHTML = t >= tMax - 1 ? ICON.replay : ICON.play; b.setAttribute('aria-label', t >= tMax - 1 ? 'Replay' : 'Play');
+}
+function rate() {
+  let r = BASE_RATE * (rec ? rec.speed : speed);
+  if (t < mintEnd + 1800 && t > tMin) r *= 0.22; // mint day is dense: ease through it so the planting wave reads
+  if (moment && performance.now() < moment.until) r *= 0.04;
+  return r;
+}
+function kick() { if (!raf && root) { last = performance.now(); raf = requestAnimationFrame(frame); } }
+function frame(now) {
+  raf = 0; if (!root) return;
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if (playing && !drag) {
+    const nt = t + rate() * dt;
+    if (first && !momentDone && t < first.t && nt >= first.t) { momentDone = true; startMoment(now); }
+    if (!mintToast && t < mintEnd && nt >= mintEnd) { mintToast = true; toast('Mint complete · all 2,500 Pockets planted as Seeds'); }
+    t = Math.min(tMax, nt); update('anim');
+    if (t >= tMax) { if (rec) rec.endAt ??= now + 1600; else pause(); }
+  }
+  // camera
+  if (moment && now > moment.until && !moment.out) { moment.out = true; $('#tlMoment', root).classList.remove('on'); setTimeout(() => { if (root) $('#tlMoment', root).hidden = true; }, 500); }
+  if (moment && now > moment.until + 900) moment = null;
+  camT = moment && !moment.out ? { s: 2.8, ...centerOf(first.j, 2.8) } : focusCam();
+  const k = 1 - Math.pow(0.0025, dt);
+  cam.s += (camT.s - cam.s) * k; cam.x += (camT.x - cam.x) * k; cam.y += (camT.y - cam.y) * k;
+  draw(now);
+  drawGraph();
+  if (rec) recFrame(now);
+  fx = fx.filter((f) => now - f.start < 1400);
+  const moving = Math.abs(camT.s - cam.s) > 0.002 || Math.abs(camT.x - cam.x) > 0.0005 || Math.abs(camT.y - cam.y) > 0.0005;
+  if (playing || fx.length || moving || moment || drag || focusSet || rec) raf = requestAnimationFrame(frame);
+}
+function centerOf(j, s) {
+  const [x, y] = tileXY(j); const half = 0.5 / s;
+  return { x: clamp((x + cell / 2) / W, half, 1 - half), y: clamp((y + cell / 2) / W, half, 1 - half) };
+}
+function focusCam() {
+  if (focusSet && focusSet.size === 1) { const j = focusSet.values().next().value; return { s: 2.2, ...centerOf(j, 2.2) }; }
+  return { s: 1, x: 0.5, y: 0.5 };
+}
+
+// ------------------------------------------------------------------------------------------------ drawing
+function draw(now) {
+  if (!base) return;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.fillStyle = '#100906'; g.fillRect(0, 0, W, W);
+  g.setTransform(cam.s, 0, 0, cam.s, W / 2 - cam.x * W * cam.s, W / 2 - cam.y * W * cam.s);
+  g.imageSmoothingEnabled = false; // pixel art stays crisp when the camera zooms in
+  g.drawImage(base, 0, 0);
+  for (const f of fx) drawFx(f, now);
+  if (focusSet) drawFocus(now);
+  if (moment && first) {
+    const [x, y] = tileXY(first.j), p = (now - moment.start) / 1000;
+    g.save(); g.globalCompositeOperation = 'lighter';
+    const r = cell * (1.2 + 0.25 * Math.sin(p * 4));
+    const gr = g.createRadialGradient(x + cell / 2, y + cell / 2, 0, x + cell / 2, y + cell / 2, r * 2.2); gr.addColorStop(0, 'rgba(255,220,140,.55)'); gr.addColorStop(1, 'rgba(255,220,140,0)');
+    g.fillStyle = gr; g.fillRect(x - r * 2, y - r * 2, cell + r * 4, cell + r * 4); g.restore();
+  }
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  // vignette
+  const v = g.createRadialGradient(W / 2, W / 2, W * 0.35, W / 2, W / 2, W * 0.75);
+  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(8,4,2,.55)'); g.fillStyle = v; g.fillRect(0, 0, W, W);
+}
+function drawFx(f, now) {
+  const p = (now - f.start) / 1000; const [x, y] = tileXY(f.j); const cx = x + cell / 2, cy = y + cell / 2;
+  if (f.kind === 'mint') {
+    if (p > 0.7) return; const a = 1 - ease(p / 0.7);
+    g.fillStyle = 'rgba(22,14,9,' + a.toFixed(3) + ')'; g.fillRect(x, y, cell, cell);
+    g.fillStyle = 'rgba(255,236,190,' + (a * 0.5).toFixed(3) + ')'; g.fillRect(cx - cell * 0.08, y + cell * (0.15 + 0.5 * ease(p / 0.7)), cell * 0.16, cell * 0.16);
+    return;
+  }
+  if (f.kind === 'reset') {
+    if (p > 1.1) return; const a = 1 - p / 1.1;
+    g.save(); g.globalAlpha = a * 0.8; drawTile(f.j, 1, g, 1 - 0.6 * ease(p / 0.8), 1); g.restore();
+    g.fillStyle = 'rgba(40,24,16,' + (a * 0.35).toFixed(3) + ')'; g.fillRect(x, y, cell, cell);
+    g.strokeStyle = 'rgba(214,150,120,' + (a * 0.6).toFixed(3) + ')'; g.lineWidth = Math.max(1, cell * 0.06); g.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
+    return;
+  }
+  const spirit = f.kind === 'spirit', dur = spirit ? 1.4 : 1.0; if (p > dur) return;
+  const q = p / dur, a = 1 - q;
+  g.save(); g.globalCompositeOperation = 'lighter';
+  const R = cell * (spirit ? 0.6 + 2.4 * ease(q) : 0.5 + 1.4 * ease(q));
+  g.strokeStyle = (spirit ? 'rgba(255,214,130,' : 'rgba(160,240,120,') + (a * 0.85).toFixed(3) + ')';
+  g.lineWidth = Math.max(1, cell * (spirit ? 0.12 : 0.09) * a + 0.5);
+  g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.stroke();
+  const gr = g.createRadialGradient(cx, cy, 0, cx, cy, cell * (spirit ? 1.8 : 1.1));
+  gr.addColorStop(0, (spirit ? 'rgba(255,224,150,' : 'rgba(170,250,130,') + (a * 0.6).toFixed(3) + ')'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = gr; g.fillRect(cx - cell * 2, cy - cell * 2, cell * 4, cell * 4);
+  if (spirit) { const h = cell * 3.2 * ease(q); const lg = g.createLinearGradient(0, cy - h, 0, cy); lg.addColorStop(0, 'rgba(255,230,170,0)'); lg.addColorStop(1, 'rgba(255,230,170,' + (a * 0.5).toFixed(3) + ')'); g.fillStyle = lg; g.fillRect(cx - cell * 0.25, cy - h, cell * 0.5, h); }
+  g.restore();
+  const pop = q < 0.35 ? 1 + 0.35 * Math.sin((q / 0.35) * Math.PI) : 1;
+  if (pop > 1.01) { g.save(); drawTile(f.j, spirit ? 2 : 1, g, pop, 1); g.restore(); }
+}
+function drawFocus(now) {
+  g.save();
+  g.fillStyle = 'rgba(10,6,3,.66)';
+  g.beginPath(); g.rect(-W, -W, W * 3, W * 3);
+  for (const j of focusSet) { const [x, y] = tileXY(j); g.rect(x + cell, y, -cell, cell); }
+  g.fill('evenodd');
+  const pulse = 0.55 + 0.45 * Math.sin(now / 320);
+  g.strokeStyle = 'rgba(255,214,140,' + pulse.toFixed(3) + ')'; g.lineWidth = Math.max(1.5, cell * 0.09) / Math.max(1, cam.s * 0.7);
+  for (const j of focusSet) { const [x, y] = tileXY(j); g.strokeRect(x + 0.5, y + 0.5, cell - 1, cell - 1); }
+  g.restore();
+}
+function drawGraph() {
+  if (!gctx || !samples) return;
+  const w = graph.width, h = graph.height, S = samples.length - 1;
+  gctx.clearRect(0, 0, w, h);
+  const px = (t - tMin) / (tMax - tMin) * w;
+  const top = h * 0.12, hh = h * 0.76;
+  for (let pass = 0; pass < 2; pass++) {
+    gctx.save(); gctx.beginPath(); pass === 0 ? gctx.rect(0, 0, px, h) : gctx.rect(px, 0, w - px, h); gctx.clip();
+    gctx.globalAlpha = pass === 0 ? 0.95 : 0.28;
+    const layers = [[2, COL.spirit], [1, COL.plant], [0, COL.seed]];
+    let acc = new Array(S + 1).fill(0);
+    for (const [s, color] of layers) {
+      gctx.beginPath();
+      for (let i = 0; i <= S; i++) { const x = i / S * w, y = top + hh - (acc[i] + samples[i][s]) / N * hh; i ? gctx.lineTo(x, y) : gctx.moveTo(x, y); }
+      for (let i = S; i >= 0; i--) gctx.lineTo(i / S * w, top + hh - acc[i] / N * hh);
+      gctx.closePath(); gctx.fillStyle = color; gctx.fill();
+      for (let i = 0; i <= S; i++) acc[i] += samples[i][s];
+    }
+    gctx.restore();
+  }
+  if (first) { const fxp = (first.t - tMin) / (tMax - tMin) * w; gctx.fillStyle = '#fff3d6'; gctx.beginPath(); gctx.arc(fxp, top * 0.6 + 1, 2.4 * dpr, 0, Math.PI * 2); gctx.fill(); }
+  gctx.fillStyle = '#fff8ea'; gctx.fillRect(Math.round(px) - dpr, 0, 2 * dpr, h);
+  gctx.beginPath(); gctx.arc(px, h / 2, 6 * dpr, 0, Math.PI * 2); gctx.fill();
+  gctx.strokeStyle = 'rgba(18,11,7,.9)'; gctx.lineWidth = 2 * dpr; gctx.stroke();
+  const sc = $('#tlScrub', root); if (sc) { sc.setAttribute('aria-valuenow', String(Math.round((t - tMin) / (tMax - tMin) * 100))); sc.setAttribute('aria-valuetext', fmt(t)); }
+}
+
+// ------------------------------------------------------------------------------------------------ HUD
+function fmt(tt, opts) {
+  const d = new Date((D.t0 + tt) * 1000);
+  return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', ...(useUTC ? { timeZone: 'UTC' } : {}), ...opts }).format(d) + (useUTC ? ' UTC' : '');
+}
+function dayN(tt) { return Math.floor((tt - 0) / DAY) + 1; }
+function hud() {
+  if (!root || !D) return;
+  $('#tlDate', root).textContent = t < 0 ? 'Before mint' : fmt(t);
+  $('#tlDay', root).textContent = t < 0 ? 'The garden is empty' : t >= tMax - 1 ? 'Day ' + dayN(t) + ' · today' : 'Day ' + dayN(t);
+  for (let s = 0; s < 3; s++) $('#tlC' + s, root).textContent = counts[s].toLocaleString();
+}
+function toast(msg) {
+  const el = $('#tlToast', root); if (!el) return; el.textContent = msg; el.hidden = false; requestAnimationFrame(() => el.classList.add('on'));
+  clearTimeout(toast.h); toast.h = setTimeout(() => { el.classList.remove('on'); setTimeout(() => { el.hidden = true; }, 400); }, 2600);
+}
+function startMoment(now) {
+  moment = { start: now, until: now + 3200 };
+  const el = $('#tlMoment', root);
+  el.innerHTML = `<span>The first Spirit rises</span><b>Pocket #${first.j + 1}</b><small>${fmt(first.t)}</small>`;
+  el.hidden = false; requestAnimationFrame(() => el.classList.add('on'));
+}
+function tileAt(e) {
+  if (!W) return -1;
+  const r = cv.getBoundingClientRect(); const px = (e.clientX - r.left) * dpr, py = (e.clientY - r.top) * dpr;
+  const wx = (px - (W / 2 - cam.x * W * cam.s)) / cam.s, wy = (py - (W / 2 - cam.y * W * cam.s)) / cam.s;
+  const c = Math.floor((wx - ox) / cell), rr = Math.floor((wy - ox) / cell);
+  if (c < 0 || rr < 0 || c >= COLS || rr >= COLS) return -1;
+  const j = rr * COLS + c; return j < N ? j : -1;
+}
+function onHover(e) {
+  if (e.pointerType === 'touch') return;
+  const j = tileAt(e), chip = $('#tlChip', root);
+  if (j < 0) { chip.hidden = true; return; }
+  hoverJ = j; const [s, at] = stageAt(D.tok[j], t);
+  chip.textContent = '#' + (j + 1) + ' · ' + (s < 0 ? 'Not minted yet' : NAME[s] + (at > -Infinity ? ' since ' + fmt(at, { hour: undefined, minute: undefined, year: undefined }).replace(/ UTC$/, '') : ''));
+  const r = cv.parentElement.getBoundingClientRect();
+  chip.style.left = clamp(e.clientX - r.left + 14, 8, r.width - 190) + 'px'; chip.style.top = clamp(e.clientY - r.top + 14, 8, r.height - 40) + 'px'; chip.hidden = false;
+}
+
+// ------------------------------------------------------------------------------------------------ focus
+function setFocus(q, push) {
+  const err = $('#tlErr', root); err.textContent = '';
+  if (!q) { focus = null; focusSet = null; $('#tlFocus', root).hidden = true; $('#tlQ', root).value = ''; if (push) history.replaceState(null, '', '#/timelapse'); kick(); return; }
+  if (/^#?\d{1,4}$/.test(q)) {
+    const id = Number(q.replace('#', '')); if (id < 1 || id > N) { err.textContent = 'Pocket numbers go from 1 to 2,500.'; return; }
+    focus = { type: 'id', id }; focusSet = new Set([id - 1]);
+    if (push) history.replaceState(null, '', '#/timelapse/' + id);
+  } else if (/^0x[0-9a-f]{40}$/i.test(q)) {
+    const addr = q.toLowerCase(); const ids = [];
+    for (const p of ctx.byId().values()) if ((p.o || '').toLowerCase() === addr) ids.push(p.i);
+    if (!ids.length) { err.textContent = 'That wallet holds no Pockets right now.'; return; }
+    ids.sort((a, b) => a - b); focus = { type: 'wallet', addr, ids }; focusSet = new Set(ids.map((i) => i - 1));
+    if (push) history.replaceState(null, '', '#/timelapse/' + addr);
+  } else { err.textContent = 'Type a Pocket number, or a wallet that starts with 0x.'; return; }
+  $('#tlQ', root).value = focus.type === 'id' ? '#' + focus.id : focus.addr;
+  renderFocus(); kick();
+}
+function eventsOf(id) {
+  const a = D.tok[id - 1]; const out = [{ k: 'mint', t: a[0], label: 'Minted as a Seed' }];
+  for (let k = 1; k < a.length; k += 2) out.push({ k: ['', 'plant', 'reset', 'spirit'][a[k]], t: a[k + 1], label: a[k] === 1 ? 'Planted · first water' : a[k] === 2 ? 'Back to a Seed · reset when it changed hands' : 'Became a Spirit' });
+  return out;
+}
+function renderFocus() {
+  const el = $('#tlFocus', root); if (!focus) { el.hidden = true; return; }
+  el.hidden = false;
+  if (focus.type === 'id') {
+    const ev = eventsOf(focus.id), now = stageAt(D.tok[focus.id - 1], tMax)[0];
+    el.innerHTML = `<div class="tl-fhead"><b>Pocket #${focus.id}</b><span class="tl-pill" data-s="${now}">${NAME[now]} today</span><button type="button" class="tl-x" data-clear aria-label="Stop following">×</button></div>
+      <ol class="tl-events">${ev.map((e) => `<li data-k="${e.k}"><button type="button" data-t="${e.t}"><i></i><span>${e.label}</span><time>${fmt(e.t)}</time></button></li>`).join('')}</ol>
+      <p class="tl-fnote">Tap a moment to jump there.</p>`;
+  } else {
+    const c = [0, 0, 0]; for (const id of focus.ids) c[stageAt(D.tok[id - 1], tMax)[0]]++;
+    const short = focus.addr.slice(0, 6) + '…' + focus.addr.slice(-4);
+    el.innerHTML = `<div class="tl-fhead"><b>${short}</b><span class="tl-pill">${focus.ids.length} Pocket${focus.ids.length === 1 ? '' : 's'}</span><button type="button" class="tl-x" data-clear aria-label="Stop following">×</button></div>
+      <p class="tl-fnote">Today: ${c[0]} Seed${c[0] === 1 ? '' : 's'} · ${c[1]} Plant${c[1] === 1 ? '' : 's'} · ${c[2]} Spirit${c[2] === 1 ? '' : 's'}. Held by this wallet now.</p>
+      <div class="tl-ids">${focus.ids.slice(0, 120).map((id) => `<button type="button" data-id="${id}" data-s="${stageAt(D.tok[id - 1], tMax)[0]}">#${id}</button>`).join('')}${focus.ids.length > 120 ? `<span>+${focus.ids.length - 120} more</span>` : ''}</div>`;
+  }
+  el.querySelector('[data-clear]').addEventListener('click', () => setFocus(null, true));
+  el.querySelectorAll('[data-t]').forEach((b) => b.addEventListener('click', () => { pause(); setT(Number(b.dataset.t) + 1, true); }));
+  el.querySelectorAll('[data-id]').forEach((b) => b.addEventListener('click', () => setFocus(b.dataset.id, true)));
+}
+
+// ------------------------------------------------------------------------------------------------ share image + clip
+function composeCard(c, w, h, opts = {}) {
+  c.fillStyle = '#120b07'; c.fillRect(0, 0, w, h);
+  const glow = c.createRadialGradient(w * 0.3, h * 0.5, 0, w * 0.3, h * 0.5, w * 0.7); glow.addColorStop(0, 'rgba(233,165,90,.14)'); glow.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = glow; c.fillRect(0, 0, w, h);
+  const sq = opts.square ? Math.round(w * 0.76) : h - 80, gx = opts.square ? Math.round((w - sq) / 2) : 40, gy = opts.square ? Math.round(h * 0.125) : 40;
+  c.save(); c.beginPath(); c.roundRect(gx, gy, sq, sq, 18); c.clip(); c.imageSmoothingEnabled = true; c.drawImage(opts.src || cv, gx, gy, sq, sq); c.restore();
+  c.strokeStyle = 'rgba(255,236,210,.14)'; c.lineWidth = 2; c.beginPath(); c.roundRect(gx, gy, sq, sq, 18); c.stroke();
+  const serif = '"Fraunces", Georgia, serif', sans = '"Inter", system-ui, sans-serif';
+  if (opts.square) {
+    c.fillStyle = '#f3e6cf'; c.font = '700 ' + Math.round(w * 0.05) + 'px ' + serif; c.textBaseline = 'alphabetic';
+    c.fillText('Garden Timelapse', gx, gy - w * 0.035);
+    c.textAlign = 'right'; c.fillStyle = '#e9a55a'; c.font = '600 ' + Math.round(w * 0.024) + 'px ' + sans;
+    c.fillText(t < 0 ? 'Before mint' : fmt(t), gx + sq, gy - w * 0.04); c.textAlign = 'left';
+    const y = gy + sq + w * 0.055; let x = gx;
+    c.font = '600 ' + Math.round(w * 0.026) + 'px ' + sans;
+    for (let s = 0; s < 3; s++) { c.fillStyle = [COL.seed, COL.plant, COL.spirit][s]; c.beginPath(); c.arc(x + 8, y - w * 0.009, w * 0.009, 0, Math.PI * 2); c.fill(); c.fillStyle = '#f3e6cf'; const tx = counts[s].toLocaleString() + ' ' + NAME[s] + 's'; c.fillText(tx, x + 24, y); x += c.measureText(tx).width + w * 0.04; }
+    c.fillStyle = '#b59c7d'; c.font = '500 ' + Math.round(w * 0.02) + 'px ' + sans; c.fillText('Pocket Viewer · pocketviewer.garden', gx, y + w * 0.038);
+    return;
+  }
+  const tx = gx + sq + 48, tw = w - tx - 48;
+  c.fillStyle = '#e9a55a'; c.font = '600 20px ' + sans; c.fillText('POCKET VIEWER', tx, 96);
+  c.fillStyle = '#f3e6cf'; c.font = '700 54px ' + serif; c.fillText('Garden', tx, 160); c.fillText('Timelapse', tx, 218);
+  c.fillStyle = '#b59c7d'; c.font = '500 22px ' + sans; c.fillText(t < 0 ? 'Before mint' : fmt(t), tx, 262); c.fillText(t < 0 ? '' : 'Day ' + dayN(t) + ' since mint', tx, 292);
+  let y = 360;
+  for (let s = 0; s < 3; s++) {
+    c.fillStyle = [COL.seed, COL.plant, COL.spirit][s]; c.beginPath(); c.arc(tx + 9, y - 9, 8, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#f3e6cf'; c.font = '700 34px ' + serif; const num = counts[s].toLocaleString(), nw = c.measureText(num).width; c.fillText(num, tx + 30, y);
+    c.fillStyle = '#b59c7d'; c.font = '500 20px ' + sans; c.fillText(NAME[s] + 's', tx + 30 + nw + 12, y); y += 56;
+  }
+  const bw = tw, by = y + 4; let bx = tx;
+  for (let s = 0; s < 3; s++) { const ww = bw * counts[s] / N; c.fillStyle = [COL.seed, COL.plant, COL.spirit][s]; c.fillRect(bx, by, ww, 10); bx += ww; }
+  c.fillStyle = '#7d6550'; c.font = '500 18px ' + sans; c.fillText('pocketviewer.garden/#/timelapse', tx, h - 52);
+}
+function out(html) { const el = $('#tlOut', root); el.innerHTML = html; el.hidden = !html; }
+async function shareImage() {
+  if (!D) return;
+  const c = document.createElement('canvas'); c.width = 1200; c.height = 675;
+  composeCard(c.getContext('2d'), 1200, 675, { src: base || cv });
+  const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+  const name = 'pocket-garden-timelapse-day-' + Math.max(1, dayN(t)) + '.png';
+  const url = URL.createObjectURL(blob);
+  out(`<img src="${url}" alt="Share image of the garden on this day"><div class="tl-row"><a class="tl-btn" href="${url}" download="${name}">Download PNG</a>${navigator.canShare ? '<button type="button" class="tl-btn ghost" id="tlShareImg">Share</button>' : ''}</div>`);
+  $('#tlShareImg', root)?.addEventListener('click', () => { const f = new File([blob], name, { type: 'image/png' }); if (navigator.canShare({ files: [f] })) navigator.share({ files: [f], title: 'Garden Timelapse' }).catch(() => {}); });
+}
+function pickMime() {
+  if (typeof MediaRecorder === 'undefined') return null;
+  for (const m of ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4;codecs=avc1', 'video/mp4']) if (MediaRecorder.isTypeSupported?.(m)) return m;
+  return null;
+}
+function recordClip() {
+  if (!D || rec) return;
+  const mime = pickMime(), c = document.createElement('canvas');
+  if (!mime || !c.captureStream) { out('<p class="tl-err">Clip recording is not supported in this browser. Try Chrome, Edge, Firefox or a recent Safari, or use Share image.</p>'); return; }
+  c.width = 1080; c.height = 1080;
+  const stream = c.captureStream(30); const mr = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 4e6 });
+  const chunks = []; mr.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  // whole story in about 14 s plus the slow mint and first Spirit moments
+  rec = { c, cx: c.getContext('2d'), mr, speed: (tMax - tMin) / 14 / BASE_RATE, endAt: null };
+  mr.onstop = () => {
+    const blob = new Blob(chunks, { type: mime.split(';')[0] }); const ext = mime.includes('mp4') ? 'mp4' : 'webm';
+    const url = URL.createObjectURL(blob), name = 'pocket-garden-timelapse.' + ext;
+    out(`<video src="${url}" controls playsinline loop muted></video><div class="tl-row"><a class="tl-btn" href="${url}" download="${name}">Download clip</a>${navigator.canShare ? '<button type="button" class="tl-btn ghost" id="tlShareVid">Share</button>' : ''}</div>`);
+    $('#tlShareVid', root)?.addEventListener('click', () => { const f = new File([blob], name, { type: blob.type }); if (navigator.canShare({ files: [f] })) navigator.share({ files: [f], title: 'Garden Timelapse' }).catch(() => {}); });
+  };
+  out('<p class="tl-note">Recording the whole garden, about 20 seconds…</p>');
+  $('#tlRecBadge', root).hidden = false; $('#tlClip', root).disabled = true;
+  momentDone = false; mintToast = false; setT(tMin, true); mr.start(250); playing = true; $('#tlPlay', root).innerHTML = ICON.pause; $('#tlPlay', root).setAttribute('aria-label', 'Pause'); last = performance.now(); kick();
+}
+function recFrame(now) {
+  composeCard(rec.cx, 1080, 1080, { square: true });
+  if (rec.endAt && now > rec.endAt) {
+    const r = rec; rec = null; r.mr.stop(); playing = false; pause();
+    if (root) { $('#tlRecBadge', root).hidden = true; $('#tlClip', root).disabled = false; }
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ open / close
+export async function openTimelapse(c, arg) {
+  ctx = c; root = document.getElementById('timelapse'); const my = ++opened;
+  if (!root.querySelector('.tl-shell')) { paintShell(); }
+  try { await loadAll(); } catch { if (my === opened && root) root.innerHTML = '<p class="bn-err">Could not load the timelapse. <a href="#/soil">Back to Pocket Viewer</a></p>'; return; }
+  if (my !== opened || !root) return;
+  for (let i = 0; i < 40 && !ctx.byId().size; i++) await new Promise((r) => setTimeout(r, 100));
+  if (!art) { buildArt(); prep(); t = tMin; stage.fill(-2); counts = [0, 0, 0]; update('jump'); }
+  $('#tlBusy', root)?.remove();
+  resize(); hud();
+  if (arg) setFocus(arg, false); else if (focus) setFocus(null, false);
+  if (!openTimelapse.auto) { openTimelapse.auto = true; setTimeout(() => { if (root && !playing && t <= tMin) play(); }, 600); }
+}
+export function closeTimelapse() {
+  playing = false; if (raf) cancelAnimationFrame(raf); raf = 0;
+  if (rec) { try { rec.mr.stop(); } catch {} rec = null; }
+  ro?.disconnect(); ro = null;
+  if (root) root.innerHTML = '';
+  root = null; base = null; cv = null; opened++; fx = []; moment = null; openTimelapse.auto = false;
+  stage.fill(-2); counts = [0, 0, 0]; art = null; focus = null; focusSet = null;
+}
+export const version = V;
