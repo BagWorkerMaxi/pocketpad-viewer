@@ -111,3 +111,15 @@ body.tl-on .hero .tagline{max-width:46rem}
 .tl-strip time{font:500 10.5px/1.1 var(--sans);color:var(--muted);white-space:nowrap}
 .tl-strip em{font:600 9.5px/1 var(--sans);font-style:normal;color:#d9b868;text-transform:uppercase;letter-spacing:.04em}
 .tl-strip button[data-kind="2"] em,.tl-strip button[data-kind="3"] em{color:#d98a74}
+
+/* the side panel never grows past its column: every wrapper can shrink, the growth-steps row scrolls inside it */
+.tl-panel,.tl-panel>*,.tl-focus,.tl-focus>*,.tl-events,.tl-events>li,.tl-grow{min-width:0;max-width:100%}
+.tl-grow,.tl-strip{width:100%;box-sizing:border-box}
+.tl-strip{overscroll-behavior-x:contain}
+
+.tl-modes{display:flex;gap:3px;padding:4px;border-radius:14px;background:rgba(255,236,210,.05);border:1px solid var(--chipline);justify-self:start;max-width:100%}
+.tl-modes button{appearance:none;border:0;cursor:pointer;padding:9px 20px;border-radius:10px;background:none;color:var(--muted);font:600 13.5px/1 var(--sans);letter-spacing:.02em;transition:background .18s,color .18s;min-height:38px}
+.tl-modes button:hover{color:var(--ink)}
+.tl-modes button[aria-selected=true]{background:var(--ink);color:var(--panel)}
+@media (max-width:560px){.tl-modes{justify-self:stretch}.tl-modes button{flex:1;padding:9px 8px}}
+.tl-events button.now,.tl-strip button.now{background:rgba(255,236,210,.07)}

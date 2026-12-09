@@ -1,7 +1,7 @@
 // Garden Timelapse: all 2,500 Pockets growing from mint day to today, each tile changing stage at the
 // moment it really did on-chain (public chain logs, see scripts/timelapse.mjs). Every tile shows that Pocket's OWN picture from that
 // moment (Pocket Pad's public image store, see scripts/timelapse-art.py). Canvas only, free, no sign-in.
-const V = '20261209tl3';
+const V = '20261209tl4';
 const $ = (s, el = document) => el.querySelector(s);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const ease = (x) => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
@@ -20,6 +20,7 @@ let cv = null, g = null, base = null, bg = null, W = 0, H = 0, cell = 0, cellH =
 let fx = [], cam = { s: 1, x: 0.5, y: 0.5 }, camT = { s: 1, x: 0.5, y: 0.5 };
 let first = null, mintEnd = 0, moment = null, momentDone = false, mintToast = false;
 let focus = null, focusSet = null, hoverJ = -1;
+let sub = false, SL = null, viewSamples = null, sampleCache = {}, lastPocket = null, lastWallet = null, pending = null;
 let graph = null, gctx = null, samples = null, drag = false;
 let rec = null;
 
@@ -81,7 +82,7 @@ function prep() {
   let fs = null, me = 0;
   D.tok.forEach((a, j) => { me = Math.max(me, a[0]); for (let k = 1; k < a.length; k += 2) if (a[k] === 3 && (!fs || a[k + 1] < fs.t)) fs = { j, t: a[k + 1] }; });
   first = fs; mintEnd = me;
-  samples = [];
+  samples = []; viewSamples = { s: samples, n: N };
   const S = 360;
   for (let i = 0; i <= S; i++) { const tt = tMin + (tMax - tMin) * i / S; const c = [0, 0, 0]; for (const a of D.tok) { const s = stageAt(a, tt)[0]; if (s >= 0) c[s]++; } samples.push(c); }
 }
@@ -92,6 +93,7 @@ function paintShell() {
   <div class="tl-shell">
     <div class="tl-stage">
       <div class="tl-view-col">
+        <div class="tl-modes" role="tablist" aria-label="View"><button type="button" role="tab" data-mode="all">All</button><button type="button" role="tab" data-mode="pocket">Pocket</button><button type="button" role="tab" data-mode="wallet">Wallet</button></div>
         <div class="tl-wrap" id="tlWrap">
           <canvas class="tl-view" id="tlView" aria-label="All 2,500 Pockets as a garden, changing stage over time"></canvas>
           <div class="tl-hud tl-hud-top">
@@ -117,7 +119,7 @@ function paintShell() {
       </div>
       <aside class="tl-panel" aria-label="Timelapse controls">
         <form class="tl-ctl" id="tlForm" autocomplete="off">
-          <label class="tl-lab" for="tlQ">Follow a Pocket or a wallet</label>
+          <label class="tl-lab" id="tlQLab" for="tlQ">Jump to a Pocket or a wallet</label>
           <div class="tl-row"><input id="tlQ" inputmode="text" placeholder="Pocket # or 0x… wallet" spellcheck="false"><button type="submit" class="tl-btn">Go</button></div>
           <span class="tl-err" id="tlErr" role="alert"></span>
         </form>
@@ -158,6 +160,7 @@ function paintShell() {
   cv.addEventListener('pointermove', onHover);
   cv.addEventListener('pointerleave', () => { hoverJ = -1; $('#tlChip', root).hidden = true; });
   cv.addEventListener('click', (e) => { const j = tileAt(e); if (j >= 0) { setFocus(String(j + 1), true); } });
+  root.querySelectorAll('.tl-modes [data-mode]').forEach((b) => b.addEventListener('click', () => pickMode(b.dataset.mode)));
   ro = new ResizeObserver(() => resize()); ro.observe($('#tlWrap', root)); ro.observe(sc);
 }
 const ICON = {
@@ -171,12 +174,17 @@ function resize() {
   if (!cv || !D) return;
   const wrap = $('#tlWrap', root); const css = wrap.clientWidth; if (!css) return;
   dpr = Math.min(2, window.devicePixelRatio || 1);
+  dpr = Math.max(dpr, Math.min(3, 2200 / css));   // enough canvas pixels for a big single Pocket on high-density screens
   cell = Math.max(4, Math.floor(css * dpr / COLS)); cellH = Math.round(cell * tiles.h / tiles.w);
   W = cell * COLS; H = cellH * ROWS; cv.width = W; cv.height = H;
-  base = document.createElement('canvas'); base.width = W; base.height = H;
-  bg = base.getContext('2d');
-  bg.fillStyle = '#120b07'; bg.fillRect(0, 0, W, H);
-  for (let j = 0; j < N; j++) drawTile(j, stage[j], aidx[j]);
+  if (sub) { base = null; bg = null; }
+  else {
+    base = document.createElement('canvas'); base.width = W; base.height = H;
+    bg = base.getContext('2d');
+    bg.fillStyle = '#120b07'; bg.fillRect(0, 0, W, H);
+    for (let j = 0; j < N; j++) drawTile(j, stage[j], aidx[j]);
+  }
+  layoutSub();
   const r = graph.parentElement.getBoundingClientRect();
   graph.width = Math.round(r.width * dpr); graph.height = Math.round(r.height * dpr);
   drawGraph(); kick();
@@ -184,8 +192,9 @@ function resize() {
 function tileXY(j) { return [(j % COLS) * cell, Math.floor(j / COLS) * cellH]; }
 const PLOT = ['#2a1b11', '#16291a', '#2d2214'];
 const RIM = ['rgba(0,0,0,0)', 'rgba(143,212,106,.38)', 'rgba(255,210,122,.6)'];
-function drawTile(j, s, ai, c = bg, scale = 1, alpha = 1) {
-  const [x, y] = tileXY(j), gap = cell >= 10 ? 1 : 0;
+function drawTile(j, s, ai, c = bg, scale = 1, alpha = 1, rect = null) {
+  const rr = rect || rectOf(j); if (!rr) return;
+  const [x, y] = rr, cell = rr[2], cellH = rr[3], gap = rect ? (cell >= 40 ? 2 : cell >= 14 ? 1 : 0) : (cell >= 10 ? 1 : 0);
   if (s < 0 || ai < 0) {
     c.fillStyle = '#160e09'; c.fillRect(x + gap, y + gap, cell - gap * 2, cellH - gap * 2);
     if (s >= 0) { c.fillStyle = PLOT[s]; c.fillRect(x + gap, y + gap, cell - gap * 2, cellH - gap * 2); }
@@ -194,11 +203,35 @@ function drawTile(j, s, ai, c = bg, scale = 1, alpha = 1) {
   }
   const T = tiles, li = ai % T.per, sx = (li % T.cols) * T.w, sy = Math.floor(li / T.cols) * T.h;
   const w = (cell - gap * 2) * scale, h = (cellH - gap * 2) * scale, dx = x + cell / 2 - w / 2, dy = y + cellH - gap - h;
-  c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.globalAlpha = alpha;
+  c.imageSmoothingEnabled = !(sub && cell > tiles.w * 1.5); c.imageSmoothingQuality = 'high'; c.globalAlpha = alpha;   // big single pictures: crisp pixel-art blocks instead of blur
   c.drawImage(sheets[(ai / T.per) | 0], sx, sy, T.w, T.h, dx, dy, w, h);
   c.globalAlpha = 1;
-  if (s > 0 && scale === 1) { c.strokeStyle = RIM[s]; c.lineWidth = 1; c.strokeRect(x + gap + 0.5, y + gap + 0.5, cell - gap * 2 - 1, cellH - gap * 2 - 1); }
+  if (s > 0 && scale === 1 && !rect) { c.strokeStyle = RIM[s]; c.lineWidth = 1; c.strokeRect(x + gap + 0.5, y + gap + 0.5, cell - gap * 2 - 1, cellH - gap * 2 - 1); }
 }
+// where tile j is drawn, in canvas pixels: the full garden, or its place in the Pocket / Wallet view
+function rectOf(j) {
+  if (!sub) return [tileXY(j)[0], tileXY(j)[1], cell, cellH];
+  if (!SL) return null;
+  const k = SL.pos.get(j); if (k == null) return null;
+  const c = k % SL.cols, r = Math.floor(k / SL.cols);
+  return [SL.ox + (c + (k >= SL.ids.length - SL.nlast ? SL.extra / 2 : 0)) * (SL.cw + SL.gap), SL.oy + r * (SL.ch + SL.gap), SL.cw, SL.ch];
+}
+// layout of the Pocket / Wallet view: a grid of the shown Pockets that fills the canvas, tiles keep their 5:4 shape
+function layoutSub() {
+  if (!sub || !focus || !W) { SL = null; return; }
+  const ids = (focus.type === 'id' ? [focus.id] : focus.ids).map((i) => i - 1), n = ids.length, cssW = $('#tlWrap', root)?.clientWidth || 1000;
+  const narrow = cssW < 620, padX = W * (narrow ? 0.03 : 0.035), top = H * (narrow ? 0.2 : 0.15), bot = H * (narrow ? 0.19 : 0.14), aw = W - padX * 2, ah = H - top - bot;
+  let best = null;
+  for (let cols = 1; cols <= n; cols++) {
+    const rows = Math.ceil(n / cols), gap = n === 1 ? 0 : Math.min(aw / cols, ah / rows) * 0.06;
+    let cw = (aw - gap * (cols - 1)) / cols, ch = cw * 0.8;
+    if (ch * rows + gap * (rows - 1) > ah) { ch = (ah - gap * (rows - 1)) / rows; cw = ch * 1.25; }
+    if (!best || cw > best.cw) best = { cols, rows, cw, ch, gap };
+  }
+  const { cols, rows, cw, ch, gap } = best, nlast = n - (rows - 1) * cols;
+  SL = { ids, cols, rows, cw, ch, gap, nlast: rows > 1 ? nlast : 0, extra: rows > 1 ? cols - nlast : 0, ox: (W - (cols * cw + (cols - 1) * gap)) / 2, oy: top + (ah - (rows * ch + (rows - 1) * gap)) / 2, pos: new Map(ids.map((j, k) => [j, k])) };
+}
+
 
 // ------------------------------------------------------------------------------------------------ time
 function setT(nt, user) {
@@ -219,7 +252,7 @@ function update(mode) {
       fx.push({ j, kind: kindA[j] === 0 ? 'grow' : 'fade', from: s, fromAi: oldAi, toAi: ai, start: now }); if (fx.length > 420) fx.splice(0, fx.length - 420);
     }
     if (s !== old) { if (old >= 0) counts[old]--; if (s >= 0) counts[s]++; }
-    if (bg) drawTile(j, s, ai);
+    if (bg && !sub) drawTile(j, s, ai);
     if (mode === 'anim' && old > -2 && s !== old) {
       const kind = s === -1 ? null : old === -1 ? 'mint' : s === 1 ? 'plant' : s === 2 ? 'spirit' : 'reset';
       if (kind) { fx.push({ j, kind, from: old, fromAi: oldAi, toAi: ai, start: now }); if (fx.length > 420) fx.splice(0, fx.length - 420); }
@@ -247,15 +280,15 @@ function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   if (playing && !drag) {
     const nt = t + rate() * dt;
-    if (first && !momentDone && t < first.t && nt >= first.t) { momentDone = true; startMoment(now); }
-    if (!mintToast && t < mintEnd && nt >= mintEnd) { mintToast = true; toast('Mint complete · all 2,500 Pockets planted as Seeds'); }
+    if (!sub && first && !momentDone && t < first.t && nt >= first.t) { momentDone = true; startMoment(now); }
+    if (!sub && !mintToast && t < mintEnd && nt >= mintEnd) { mintToast = true; toast('Mint complete · all 2,500 Pockets planted as Seeds'); }
     t = Math.min(tMax, nt); update('anim');
     if (t >= tMax) { if (rec) rec.endAt ??= now + 1600; else pause(); }
   }
   // camera
   if (moment && now > moment.until && !moment.out) { moment.out = true; $('#tlMoment', root).classList.remove('on'); setTimeout(() => { if (root) $('#tlMoment', root).hidden = true; }, 500); }
   if (moment && now > moment.until + 900) moment = null;
-  camT = moment && !moment.out ? { s: 2.8, ...centerOf(first.j, 2.8) } : focusCam();
+  camT = { s: 1, x: 0.5, y: 0.5 };
   const k = 1 - Math.pow(0.0025, dt);
   cam.s += (camT.s - cam.s) * k; cam.x += (camT.x - cam.x) * k; cam.y += (camT.y - cam.y) * k;
   draw(now);
@@ -275,7 +308,38 @@ function focusCam() {
 }
 
 // ------------------------------------------------------------------------------------------------ drawing
+const markCache = {};
+function pocketMarks(id) {
+  if (markCache[id]) return markCache[id];
+  const out = [], a = D.tok[id - 1], row = tiles.art[id - 1]; let pc = 0;
+  for (let k = 1; k < a.length; k += 2) if (a[k] === 1) { pc++; const p = row[1 + pc]; if (p) for (let q = 1; q < p.t.length; q++) out.push({ t: p.t[q], c: (p.c[q] & 3) ? 'rgba(222,184,96,.9)' : 'rgba(143,212,106,.85)' }); if (!p || !p.t.length || p.t[0] !== a[k + 1]) out.push({ t: a[k + 1], c: 'rgba(255,244,223,.8)' }); }
+  else out.push({ t: a[k + 1], c: a[k] === 3 ? 'rgba(255,210,122,.95)' : 'rgba(214,150,120,.9)' });
+  return (markCache[id] = out);
+}
+function drawSub(now) {
+  if (!SL) layoutSub();
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  const bgd = g.createRadialGradient(W / 2, H * 0.48, 0, W / 2, H * 0.48, W * 0.62); bgd.addColorStop(0, '#2a1c11'); bgd.addColorStop(1, '#0e0805');
+  g.fillStyle = bgd; g.fillRect(0, 0, W, H);
+  if (!SL) return;
+  const one = SL.ids.length === 1;
+  for (const j of SL.ids) {
+    const rc = rectOf(j); if (!rc) continue;
+    const st = stage[j] < 0 ? -1 : stage[j];
+    g.save(); g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = rc[2] * 0.06; g.shadowOffsetY = rc[2] * 0.02;
+    g.fillStyle = '#160e09'; g.beginPath(); g.roundRect(rc[0], rc[1], rc[2], rc[3], Math.min(18, rc[2] * 0.035)); g.fill(); g.restore();
+    g.save(); g.beginPath(); g.roundRect(rc[0], rc[1], rc[2], rc[3], Math.min(18, rc[2] * 0.035)); g.clip();
+    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+    drawTile(j, st, aidx[j], g, 1, 1, rc);
+    g.restore();
+    if (st > 0) { g.strokeStyle = st === 2 ? 'rgba(255,210,122,.55)' : 'rgba(143,212,106,.4)'; g.lineWidth = Math.max(1, rc[2] * 0.004); g.beginPath(); g.roundRect(rc[0] + 0.5, rc[1] + 0.5, rc[2] - 1, rc[3] - 1, Math.min(18, rc[2] * 0.035)); g.stroke(); }
+    if (!one && rc[2] > 46) { g.fillStyle = 'rgba(255,244,223,.72)'; g.font = '600 ' + Math.max(9, Math.round(rc[2] * 0.075)) + 'px "Inter", system-ui, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'top'; g.fillText('#' + (j + 1), rc[0] + rc[2] * 0.04, rc[1] + rc[2] * 0.035); }
+  }
+  for (const f of fx) if (SL.pos.has(f.j)) drawFx(f, now);
+  const v = g.createRadialGradient(W / 2, H / 2, H * 0.4, W / 2, H / 2, W * 0.75); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(8,4,2,.5)'); g.fillStyle = v; g.fillRect(0, 0, W, H);
+}
 function draw(now) {
+  if (sub) { drawSub(now); return; }
   if (!base) return;
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.fillStyle = '#100906'; g.fillRect(0, 0, W, H);
@@ -283,7 +347,6 @@ function draw(now) {
   g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
   g.drawImage(base, 0, 0);
   for (const f of fx) drawFx(f, now);
-  if (focusSet) drawFocus(now);
   if (moment && first) {
     const [x, y] = tileXY(first.j), p = (now - moment.start) / 1000;
     g.save(); g.globalCompositeOperation = 'lighter';
@@ -297,7 +360,7 @@ function draw(now) {
   v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(8,4,2,.55)'); g.fillStyle = v; g.fillRect(0, 0, W, H);
 }
 function drawFx(f, now) {
-  const p = (now - f.start) / 1000; const [x, y] = tileXY(f.j); const cx = x + cell / 2, cy = y + cellH / 2;
+  const p = (now - f.start) / 1000; const rc = rectOf(f.j); if (!rc) return; const [x, y] = rc; const cw = rc[2], ch = rc[3], cx = x + cw / 2, cy = y + ch / 2, cell = cw, cellH = ch;
   if (f.kind === 'mint') {
     if (p > 0.7) return; const a = 1 - ease(p / 0.7);
     g.fillStyle = 'rgba(22,14,9,' + a.toFixed(3) + ')'; g.fillRect(x, y, cell, cellH);
@@ -352,7 +415,8 @@ function drawFocus(now) {
 }
 function drawGraph() {
   if (!gctx || !samples) return;
-  const w = graph.width, h = graph.height, S = samples.length - 1;
+  const vs = viewSamples || { s: samples, n: N }, samples2 = vs.s, NN = vs.n;
+  const w = graph.width, h = graph.height, S = samples2.length - 1;
   gctx.clearRect(0, 0, w, h);
   const px = (t - tMin) / (tMax - tMin) * w;
   const top = h * 0.12, hh = h * 0.76;
@@ -363,14 +427,16 @@ function drawGraph() {
     let acc = new Array(S + 1).fill(0);
     for (const [s, color] of layers) {
       gctx.beginPath();
-      for (let i = 0; i <= S; i++) { const x = i / S * w, y = top + hh - (acc[i] + samples[i][s]) / N * hh; i ? gctx.lineTo(x, y) : gctx.moveTo(x, y); }
-      for (let i = S; i >= 0; i--) gctx.lineTo(i / S * w, top + hh - acc[i] / N * hh);
+      for (let i = 0; i <= S; i++) { const x = i / S * w, y = top + hh - (acc[i] + samples2[i][s]) / NN * hh; i ? gctx.lineTo(x, y) : gctx.moveTo(x, y); }
+      for (let i = S; i >= 0; i--) gctx.lineTo(i / S * w, top + hh - acc[i] / NN * hh);
       gctx.closePath(); gctx.fillStyle = color; gctx.fill();
       for (let i = 0; i <= S; i++) acc[i] += samples[i][s];
     }
     gctx.restore();
   }
-  if (first) { const fxp = (first.t - tMin) / (tMax - tMin) * w; gctx.fillStyle = '#fff3d6'; gctx.beginPath(); gctx.arc(fxp, top * 0.6 + 1, 2.4 * dpr, 0, Math.PI * 2); gctx.fill(); }
+  if (sub && focus.type === 'id') {   // the Pocket's own moments: growth steps (green), fades (amber), stage changes (cream)
+    for (const m of pocketMarks(focus.id)) { const x = (m.t - tMin) / (tMax - tMin) * w; if (x < 0 || x > w) continue; gctx.fillStyle = m.c; gctx.fillRect(x - dpr, top * 0.35, 2 * dpr, h - top * 0.7); }
+  } else if (first && !sub) { const fxp = (first.t - tMin) / (tMax - tMin) * w; gctx.fillStyle = '#fff3d6'; gctx.beginPath(); gctx.arc(fxp, top * 0.6 + 1, 2.4 * dpr, 0, Math.PI * 2); gctx.fill(); }
   gctx.fillStyle = '#fff8ea'; gctx.fillRect(Math.round(px) - dpr, 0, 2 * dpr, h);
   gctx.beginPath(); gctx.arc(px, h / 2, 6 * dpr, 0, Math.PI * 2); gctx.fill();
   gctx.strokeStyle = 'rgba(18,11,7,.9)'; gctx.lineWidth = 2 * dpr; gctx.stroke();
@@ -388,7 +454,11 @@ function hud() {
   if (!root || !D) return;
   $('#tlDate', root).textContent = t < 0 ? 'Before mint' : fmt(t);
   $('#tlDay', root).textContent = t < 0 ? 'The garden is empty' : t >= tMax - 1 ? 'Day ' + dayN(t) + ' · today' : 'Day ' + dayN(t);
-  for (let s = 0; s < 3; s++) $('#tlC' + s, root).textContent = counts[s].toLocaleString();
+  const c = [0, 0, 0];
+  if (sub && focus) { for (const id of viewIds()) { const s = stageAt(D.tok[id - 1], t)[0]; if (s >= 0) c[s]++; } } else { for (let s = 0; s < 3; s++) c[s] = counts[s]; }
+  for (let s = 0; s < 3; s++) $('#tlC' + s, root).textContent = c[s].toLocaleString();
+  if (sub && focus && focus.type === 'id') { const id = focus.id, m0 = D.tok[id - 1][0]; $('#tlDay', root).textContent = t < m0 ? 'Before mint' : 'Pocket #' + id + ' · Day ' + (Math.floor((t - m0) / DAY) + 1) + (t >= tMax - 1 ? ' · today' : ''); }
+  else if (sub && focus) { const m0 = tMin; $('#tlDay', root).textContent = focus.ids.length + ' Pocket' + (focus.ids.length === 1 ? '' : 's') + ' · Day ' + (Math.floor((t - m0) / DAY) + 1) + (t >= tMax - 1 ? ' · today' : ''); }
 }
 function toast(msg) {
   const el = $('#tlToast', root); if (!el) return; el.textContent = msg; el.hidden = false; requestAnimationFrame(() => el.classList.add('on'));
@@ -402,6 +472,11 @@ function startMoment(now) {
 }
 function tileAt(e) {
   if (!W || !H) return -1;
+  if (sub) { const r0 = cv.getBoundingClientRect(), x = (e.clientX - r0.left) / r0.width * W, y = (e.clientY - r0.top) / r0.height * H;
+    if (!SL) return -1;
+    for (let k = 0; k < SL.ids.length; k++) { const c = k % SL.cols, r = Math.floor(k / SL.cols), px = SL.ox + (c + (k === SL.ids.length - SL.nlast ? SL.extra / 2 : 0)) * (SL.cw + SL.gap), py = SL.oy + r * (SL.ch + SL.gap);
+      if (x >= px && x < px + SL.cw && y >= py && y < py + SL.ch) return SL.ids[k]; }
+    return -1; }
   const r = cv.getBoundingClientRect(); const px = (e.clientX - r.left) / r.width * W, py = (e.clientY - r.top) / r.height * H;
   const wx = (px - (W / 2 - cam.x * W * cam.s)) / cam.s, wy = (py - (H / 2 - cam.y * H * cam.s)) / cam.s;
   const c = Math.floor(wx / cell), rr = Math.floor(wy / cellH);
@@ -419,22 +494,67 @@ function onHover(e) {
 }
 
 // ------------------------------------------------------------------------------------------------ focus
-function setFocus(q, push) {
+function setFocus(q, push, viaTab) {
   const err = $('#tlErr', root); err.textContent = '';
-  if (!q) { focus = null; focusSet = null; $('#tlFocus', root).hidden = true; $('#tlQ', root).value = ''; if (push) history.replaceState(null, '', '#/timelapse'); kick(); return; }
-  if (/^#?\d{1,4}$/.test(q)) {
+  const wasSub = sub, oldStart = tMin;
+  if (!q) { focus = null; focusSet = null; $('#tlFocus', root).hidden = true; $('#tlQ', root).value = ''; if (push) history.replaceState(null, '', '#/timelapse'); }
+  else if (/^#?\d{1,4}$/.test(q)) {
     const id = Number(q.replace('#', '')); if (id < 1 || id > N) { err.textContent = 'Pocket numbers go from 1 to 2,500.'; return; }
-    focus = { type: 'id', id }; focusSet = new Set([id - 1]);
+    focus = { type: 'id', id }; focusSet = new Set([id - 1]); lastPocket = id;
     if (push) history.replaceState(null, '', '#/timelapse/' + id);
   } else if (/^0x[0-9a-f]{40}$/i.test(q)) {
     const addr = q.toLowerCase(); const ids = [];
     for (const p of ctx.byId().values()) if ((p.o || '').toLowerCase() === addr) ids.push(p.i);
     if (!ids.length) { err.textContent = 'That wallet holds no Pockets right now.'; return; }
-    ids.sort((a, b) => a - b); focus = { type: 'wallet', addr, ids }; focusSet = new Set(ids.map((i) => i - 1));
+    ids.sort((a, b) => a - b); focus = { type: 'wallet', addr, ids }; focusSet = new Set(ids.map((i) => i - 1)); lastWallet = addr;
     if (push) history.replaceState(null, '', '#/timelapse/' + addr);
   } else { err.textContent = 'Type a Pocket number, or a wallet that starts with 0x.'; return; }
-  $('#tlQ', root).value = focus.type === 'id' ? '#' + focus.id : focus.addr;
+  if (focus) $('#tlQ', root).value = focus.type === 'id' ? '#' + focus.id : focus.addr;
+  sub = !!focus;
+  pending = null;
+  applyRange(wasSub, oldStart);
+  syncModes();
   renderFocus(); kick();
+}
+function pickMode(m) {
+  const err = $('#tlErr', root);
+  if (m === 'all') { setFocus(null, true); return; }
+  if (m === 'pocket') { if (focus && focus.type === 'id') return; if (lastPocket) { setFocus(String(lastPocket), true); return; } }
+  if (m === 'wallet') { if (focus && focus.type === 'wallet') return; if (lastWallet) { setFocus(lastWallet, true); return; } }
+  pending = m; err.textContent = '';
+  const lab = $('#tlQLab', root), inp = $('#tlQ', root);
+  lab.textContent = m === 'pocket' ? 'Enter a Pocket number' : 'Enter a wallet address (0x…)';
+  inp.placeholder = m === 'pocket' ? 'Pocket #' : '0x… wallet';
+  root.querySelectorAll('.tl-modes [data-mode]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.mode === m)));
+  inp.focus();
+}
+function syncModes() {
+  const m = pending || (!focus ? 'all' : focus.type === 'id' ? 'pocket' : 'wallet');
+  root.querySelectorAll('.tl-modes [data-mode]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.mode === m)));
+  const lab = $('#tlQLab', root); if (lab) lab.textContent = m === 'pocket' ? 'Pocket number' : m === 'wallet' ? 'Wallet address' : 'Jump to a Pocket or a wallet';
+}
+// Pocket / Wallet views: the scrubber starts at the mint of the shown Pocket(s); switching views keeps the moment on screen when it is in range
+function applyRange(wasSub, oldStart) {
+  const allMin = -2 * 3600;
+  if (!sub) tMin = allMin;
+  else if (focus.type === 'id') tMin = D.tok[focus.id - 1][0];
+  else tMin = Math.min(...focus.ids.map((id) => D.tok[id - 1][0]));
+  layoutSub();
+  buildSamples();
+  if (t < tMin) t = tMin;
+  if (wasSub !== sub) { if (sub) { pause(); setT(tMin, true); play(); } else if (t < allMin) t = allMin; }
+  if (base === null && !sub) resize();
+  hud();
+}
+function viewIds() { return focus ? (focus.type === 'id' ? [focus.id] : focus.ids) : null; }
+function buildSamples() {
+  const key = !focus ? 'all' : focus.type === 'id' ? 'p' + focus.id : 'w' + focus.addr;
+  if (sampleCache[key]) { viewSamples = sampleCache[key]; return; }
+  const ids = viewIds(), S = 360, out = [], n = ids ? ids.length : N;
+  for (let i = 0; i <= S; i++) { const tt = tMin + (tMax - tMin) * i / S, c = [0, 0, 0];
+    if (ids) { for (const id of ids) { const s = stageAt(D.tok[id - 1], tt)[0]; if (s >= 0) c[s]++; } } else { for (const a of D.tok) { const s = stageAt(a, tt)[0]; if (s >= 0) c[s]++; } }
+    out.push(c); }
+  viewSamples = sampleCache[key] = { s: out, n };
 }
 const KIND = ['', 'Thirsty · fading', 'Wilting', 'Critical'];
 function eventsOf(id) {
@@ -477,41 +597,45 @@ function renderFocus() {
       <div class="tl-ids">${focus.ids.slice(0, 120).map((id) => `<button type="button" data-id="${id}" data-s="${stageAt(D.tok[id - 1], tMax)[0]}">#${id}</button>`).join('')}${focus.ids.length > 120 ? `<span>+${focus.ids.length - 120} more</span>` : ''}</div>`;
   }
   el.querySelector('[data-clear]').addEventListener('click', () => setFocus(null, true));
+  // mark the step the Pocket is on right now in its own timeline
+  if (focus.type === 'id') { let cur = null; el.querySelectorAll('[data-t]').forEach((b) => { if (Number(b.dataset.t) <= t) cur = b; }); if (cur) cur.classList.add('now'); }
   el.querySelectorAll('[data-t]').forEach((b) => b.addEventListener('click', () => { pause(); setT(Number(b.dataset.t) + 1, true); }));
   el.querySelectorAll('[data-id]').forEach((b) => b.addEventListener('click', () => setFocus(b.dataset.id, true)));
 }
 
 // ------------------------------------------------------------------------------------------------ share image + clip
+function cardTitle() { return sub && focus ? (focus.type === 'id' ? 'Pocket #' + focus.id : focus.ids.length + (focus.ids.length === 1 ? ' Pocket' : ' Pockets')) : 'Garden'; }
+function cardCounts() { const c = [0, 0, 0]; if (sub && focus) { for (const id of viewIds()) { const s = stageAt(D.tok[id - 1], t)[0]; if (s >= 0) c[s]++; } } else for (let s = 0; s < 3; s++) c[s] = counts[s]; return c; }
 function composeCard(c, w, h, opts = {}) {
   c.fillStyle = '#120b07'; c.fillRect(0, 0, w, h);
   const glow = c.createRadialGradient(w * 0.3, h * 0.5, 0, w * 0.3, h * 0.5, w * 0.7); glow.addColorStop(0, 'rgba(233,165,90,.14)'); glow.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = glow; c.fillRect(0, 0, w, h);
   const gw = opts.square ? Math.round(w * 0.9) : Math.round((h - 80) * 1.25), gh = Math.round(gw * 0.8), sq = gw, gx = opts.square ? Math.round((w - gw) / 2) : 40, gy = opts.square ? Math.round(h * 0.2) : Math.round((h - gh) / 2);
-  c.save(); c.beginPath(); c.roundRect(gx, gy, gw, gh, 18); c.clip(); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.drawImage(opts.src || cv, gx, gy, gw, gh); c.restore();
+  c.save(); c.beginPath(); c.roundRect(gx, gy, gw, gh, 18); c.clip(); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.drawImage(cv, gx, gy, gw, gh); c.restore();
   c.strokeStyle = 'rgba(255,236,210,.14)'; c.lineWidth = 2; c.beginPath(); c.roundRect(gx, gy, gw, gh, 18); c.stroke();
-  const serif = '"Fraunces", Georgia, serif', sans = '"Inter", system-ui, sans-serif';
+  const serif = '"Fraunces", Georgia, serif', sans = '"Inter", system-ui, sans-serif', cc = cardCounts();
   if (opts.square) {
     c.fillStyle = '#f3e6cf'; c.font = '700 ' + Math.round(w * 0.05) + 'px ' + serif; c.textBaseline = 'alphabetic';
-    c.fillText('Garden Timelapse', gx, gy - w * 0.035);
+    c.fillText(cardTitle() + ' Timelapse', gx, gy - w * 0.035);
     c.textAlign = 'right'; c.fillStyle = '#e9a55a'; c.font = '600 ' + Math.round(w * 0.024) + 'px ' + sans;
     c.fillText(t < 0 ? 'Before mint' : fmt(t), gx + sq, gy - w * 0.04); c.textAlign = 'left';
     const y = gy + gh + w * 0.06; let x = gx;
     c.font = '600 ' + Math.round(w * 0.026) + 'px ' + sans;
-    for (let s = 0; s < 3; s++) { c.fillStyle = [COL.seed, COL.plant, COL.spirit][s]; c.beginPath(); c.arc(x + 8, y - w * 0.009, w * 0.009, 0, Math.PI * 2); c.fill(); c.fillStyle = '#f3e6cf'; const tx = counts[s].toLocaleString() + ' ' + NAME[s] + 's'; c.fillText(tx, x + 24, y); x += c.measureText(tx).width + w * 0.04; }
+    for (let s = 0; s < 3; s++) { c.fillStyle = [COL.seed, COL.plant, COL.spirit][s]; c.beginPath(); c.arc(x + 8, y - w * 0.009, w * 0.009, 0, Math.PI * 2); c.fill(); c.fillStyle = '#f3e6cf'; const tx = cc[s].toLocaleString() + ' ' + NAME[s] + 's'; c.fillText(tx, x + 24, y); x += c.measureText(tx).width + w * 0.04; }
     c.fillStyle = '#b59c7d'; c.font = '500 ' + Math.round(w * 0.02) + 'px ' + sans; c.fillText('Pocket Viewer · pocketviewer.garden', gx, y + w * 0.038);
     return;
   }
   const tx = gx + gw + 48, tw = w - tx - 48;
   c.fillStyle = '#e9a55a'; c.font = '600 20px ' + sans; c.fillText('POCKET VIEWER', tx, 96);
-  c.fillStyle = '#f3e6cf'; c.font = '700 54px ' + serif; c.fillText('Garden', tx, 160); c.fillText('Timelapse', tx, 218);
-  c.fillStyle = '#b59c7d'; c.font = '500 22px ' + sans; c.fillText(t < 0 ? 'Before mint' : fmt(t), tx, 262); c.fillText(t < 0 ? '' : 'Day ' + dayN(t) + ' since mint', tx, 292);
+  c.fillStyle = '#f3e6cf'; c.font = '700 54px ' + serif; c.fillText(cardTitle(), tx, 160); c.fillText('Timelapse', tx, 218);
+  c.fillStyle = '#b59c7d'; c.font = '500 22px ' + sans; c.fillText(t < 0 ? 'Before mint' : fmt(t), tx, 262); c.fillText(t < 0 ? '' : 'Day ' + (sub && focus ? Math.floor((t - tMin) / DAY) + 1 : dayN(t)) + ' since mint', tx, 292);
   let y = 360;
   for (let s = 0; s < 3; s++) {
     c.fillStyle = [COL.seed, COL.plant, COL.spirit][s]; c.beginPath(); c.arc(tx + 9, y - 9, 8, 0, Math.PI * 2); c.fill();
-    c.fillStyle = '#f3e6cf'; c.font = '700 34px ' + serif; const num = counts[s].toLocaleString(), nw = c.measureText(num).width; c.fillText(num, tx + 30, y);
+    c.fillStyle = '#f3e6cf'; c.font = '700 34px ' + serif; const num = cc[s].toLocaleString(), nw = c.measureText(num).width; c.fillText(num, tx + 30, y);
     c.fillStyle = '#b59c7d'; c.font = '500 20px ' + sans; c.fillText(NAME[s] + 's', tx + 30 + nw + 12, y); y += 56;
   }
   const bw = tw, by = y + 4; let bx = tx;
-  for (let s = 0; s < 3; s++) { const ww = bw * counts[s] / N; c.fillStyle = [COL.seed, COL.plant, COL.spirit][s]; c.fillRect(bx, by, ww, 10); bx += ww; }
+  for (let s = 0; s < 3; s++) { const ww = bw * cc[s] / Math.max(1, cc[0] + cc[1] + cc[2]); c.fillStyle = [COL.seed, COL.plant, COL.spirit][s]; c.fillRect(bx, by, ww, 10); bx += ww; }
   c.fillStyle = '#7d6550'; c.font = '500 18px ' + sans; c.fillText('pocketviewer.garden/#/timelapse', tx, h - 52);
 }
 function out(html) { const el = $('#tlOut', root); el.innerHTML = html; el.hidden = !html; }
@@ -545,7 +669,7 @@ function recordClip() {
     out(`<video src="${url}" controls playsinline loop muted></video><div class="tl-row"><a class="tl-btn" href="${url}" download="${name}">Download clip</a>${navigator.canShare ? '<button type="button" class="tl-btn ghost" id="tlShareVid">Share</button>' : ''}</div>`);
     $('#tlShareVid', root)?.addEventListener('click', () => { const f = new File([blob], name, { type: blob.type }); if (navigator.canShare({ files: [f] })) navigator.share({ files: [f], title: 'Garden Timelapse' }).catch(() => {}); });
   };
-  out('<p class="tl-note">Recording the whole garden, about 20 seconds…</p>');
+  out(`<p class="tl-note">Recording ${sub && focus ? (focus.type === 'id' ? 'Pocket #' + focus.id : 'this wallet') : 'the whole garden'}, about 20 seconds…</p>`);
   $('#tlRecBadge', root).hidden = false; $('#tlClip', root).disabled = true;
   momentDone = false; mintToast = false; setT(tMin, true); mr.start(250); playing = true; $('#tlPlay', root).innerHTML = ICON.pause; $('#tlPlay', root).setAttribute('aria-label', 'Pause'); last = performance.now(); kick();
 }
@@ -566,7 +690,7 @@ export async function openTimelapse(c, arg) {
   for (let i = 0; i < 40 && !ctx.byId().size; i++) await new Promise((r) => setTimeout(r, 100));
   if (!art) { art = true; prep(); t = tMin; stage.fill(-2); aidx.fill(-9); counts = [0, 0, 0]; update('jump'); }
   $('#tlBusy', root)?.remove();
-  resize(); hud(); loadRest();
+  resize(); hud(); loadRest(); syncModes();
   if (arg) setFocus(arg, false); else if (focus) setFocus(null, false);
   if (!openTimelapse.auto) { openTimelapse.auto = true; setTimeout(() => { if (root && !playing && t <= tMin) play(); }, 600); }
 }
@@ -576,6 +700,6 @@ export function closeTimelapse() {
   ro?.disconnect(); ro = null;
   if (root) root.innerHTML = '';
   rest = null; root = null; base = null; cv = null; opened++; fx = []; moment = null; openTimelapse.auto = false;
-  stage.fill(-2); aidx.fill(-9); counts = [0, 0, 0]; art = null; focus = null; focusSet = null;
+  stage.fill(-2); aidx.fill(-9); counts = [0, 0, 0]; art = null; focus = null; focusSet = null; sub = false; SL = null; pending = null;
 }
 export const version = V;
