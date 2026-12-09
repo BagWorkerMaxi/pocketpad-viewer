@@ -239,4 +239,9 @@ for i in range(1, N + 1):
 nsteps = sum(len(p) // 2 for r in art for p in r[2:])
 meta = {'v': str(int(time.time())), 'w': TW, 'h': TH, 'cols': COLS, 'per': PER, 'sheets': nsheets, 'n': n_t, 'missing': dict(miss, **miss2), 'art': art}
 json.dump(meta, open(os.path.join(OUT, 'art.json'), 'w'), separators=(',', ':'))
+# stems.json: for each tile, the image-store name of its full-size picture (Pocket / Wallet views load those on demand)
+stem_of_tile = [''] * n_t
+for stem, ti in sorted(tile_of.items(), key=lambda x: (len(x[0]), x[0])):
+    if ti is not None and ti >= 0 and not stem_of_tile[ti]: stem_of_tile[ti] = stem
+json.dump({'v': meta['v'], 'stems': stem_of_tile}, open(os.path.join(OUT, 'stems.json'), 'w'), separators=(',', ':'))
 print('steps', nsteps, 'art.json KB', os.path.getsize(os.path.join(OUT, 'art.json')) // 1024, 'missing', meta['missing'], 'secs', round(time.time() - t0))

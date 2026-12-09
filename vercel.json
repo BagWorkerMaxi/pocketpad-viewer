@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "outputDirectory": "public",
   "functions": {
-    "api/{img,live,og-world,pocket,scores,share,state}.js": {
+    "api/{img,live,og-world,pocket,scores,share,state,tlhero}.js": {
       "maxDuration": 60,
       "includeFiles": "lib/**"
     },

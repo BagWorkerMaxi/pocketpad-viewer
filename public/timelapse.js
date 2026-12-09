@@ -1,7 +1,7 @@
 // Garden Timelapse: all 2,500 Pockets growing from mint day to today, each tile changing stage at the
 // moment it really did on-chain (public chain logs, see scripts/timelapse.mjs). Every tile shows that Pocket's OWN picture from that
 // moment (Pocket Pad's public image store, see scripts/timelapse-art.py). Canvas only, free, no sign-in.
-const V = '20261209tl4';
+const V = '20261209tl5';
 const $ = (s, el = document) => el.querySelector(s);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const ease = (x) => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
@@ -110,6 +110,7 @@ function paintShell() {
           <div class="tl-chip" id="tlChip" hidden></div>
           <div class="tl-rec" id="tlRecBadge" hidden><span></span>Recording</div>
           <div class="tl-busy" id="tlBusy"><span></span></div>
+          <div class="tl-hi" id="tlHi" hidden><span></span>Loading full-size pictures</div>
         </div>
         <div class="tl-transport">
           <button type="button" class="tl-play" id="tlPlay" aria-label="Play">${ICON.play}</button>
@@ -190,6 +191,98 @@ function resize() {
   drawGraph(); kick();
 }
 function tileXY(j) { return [(j % COLS) * cell, Math.floor(j / COLS) * cellH]; }
+// ------------------------------------------------------------------------------------------------ full-size pictures (Pocket view, small Wallet views)
+// The tiles in the sheets are 60x48, so a big single Pocket looked blocky. For the Pocket view (and Wallet views with up to 24
+// Pockets) we load that Pocket's own full-size pictures (2064x672 scenes) on demand through /api/tlhero (same-origin, so clips and
+// share images can be exported), and draw them as crisp pixel art. Until one has loaded, or if it is missing, the tile is used.
+const HI_WALLET_MAX = 24, SRC_CX = 1070, SRC_WIN = 840, SRC_H = 672;
+let stems = null, stemsLoad = null;
+const hi = new Map();          // tile index -> { img: canvas at native pixel size, pw, ph } | { failed: true } | { pending: true }
+let hiQueue = [], hiActive = 0;
+function hiWanted() { return sub && focus && (focus.type === 'id' || focus.ids.length <= HI_WALLET_MAX); }
+function loadStems() {
+  if (stems || stemsLoad) return stemsLoad;
+  stemsLoad = fetch('/timelapse/stems.json?v=' + tiles.v).then((r) => { if (!r.ok) throw new Error('stems'); return r.json(); }).then((j) => { stems = j.stems; }).catch(() => { stemsLoad = null; });
+  return stemsLoad;
+}
+// tile indexes used by one Pocket: seed, spirit and every step of every plant period
+function tilesOfToken(j) {
+  const row = tiles.art[j], out = new Set();
+  if (row[0] >= 0) out.add(row[0]); if (row[1] >= 0) out.add(row[1]);
+  for (let p = 2; p < row.length; p++) { const c = row[p].c; for (let k = 0; k < c.length; k++) out.add(c[k] >> 2); }
+  return out;
+}
+let hiGen = 0;
+async function prepareHi() {
+  if (!hiWanted()) { hiQueue = []; return; }
+  const gen = ++hiGen;
+  await loadStems();
+  if (gen !== hiGen || !stems || !hiWanted()) return;
+  const want = new Set(); for (const j of SL ? SL.ids : []) for (const ai of tilesOfToken(j)) want.add(ai);
+  // current pictures first, then the rest in order
+  const now = SL.ids.map((j) => aidx[j]).filter((a) => a >= 0);
+  hiQueue = [...new Set([...now, ...want])].filter((ai) => !hi.has(ai));
+  pumpHi(); updateHiBadge();
+}
+function pumpHi() {
+  while (hiActive < 4 && hiQueue.length) {
+    const ai = hiQueue.shift(); if (hi.has(ai)) continue;
+    const stem = stems && stems[ai]; if (!stem) { hi.set(ai, { failed: true }); continue; }
+    hi.set(ai, { pending: true }); hiActive++;
+    const img = new Image();
+    img.onload = () => { hiActive--; try { hi.set(ai, makeNative(img)); } catch { hi.set(ai, { failed: true }); } pumpHi(); updateHiBadge(); kick(); };
+    img.onerror = () => { hiActive--; hi.set(ai, { failed: true }); pumpHi(); updateHiBadge(); };
+    img.src = '/api/tlhero?stem=' + encodeURIComponent(stem);
+  }
+}
+// find the pixel-art grid of the scene: the art pixel size (28 scene px for seeds and plants, 14 for spirits, ...) and its offset
+function detectGrid(d, w, h) {
+  const edges = (axis) => {
+    const n = axis === 0 ? w : h, m = axis === 0 ? h : w, cnt = new Int32Array(n);
+    for (let b = 0; b < m; b += 2) for (let a = 1; a < n; a++) {
+      const i = axis === 0 ? (b * w + a) * 4 : (a * w + b) * 4, k = axis === 0 ? i - 4 : i - w * 4;
+      const diff = Math.abs(d[i] - d[k]) + Math.abs(d[i + 1] - d[k + 1]) + Math.abs(d[i + 2] - d[k + 2]);
+      if (diff > 90) cnt[a]++;   // only strong edges: soft glows (spirits) would otherwise hide the pixel grid
+    }
+    return cnt;
+  };
+  const score = (cnt, p, o) => { let on = 0, all = 0; for (let a = 1; a < cnt.length; a++) { all += cnt[a]; if (((a - o) % p + p) % p === 0) on += cnt[a]; } return all ? on / all : 0; };
+  const ex = edges(0), ey = edges(1);
+  let best = { p: 1, ox: 0, oy: 0, s: 0 };
+  for (const p of [28, 14, 7]) {
+    let bx = 0, sx = -1, by = 0, sy = -1;
+    for (let o = 0; o < p; o++) { const a = score(ex, p, o), b = score(ey, p, o); if (a > sx) { sx = a; bx = o; } if (b > sy) { sy = b; by = o; } }
+    const s = Math.min(sx, sy);
+    if (s > 0.9) { best = { p, ox: bx, oy: by, s }; break; }
+  }
+  return best;
+}
+function makeNative(img) {
+  const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+  const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0);
+  const g = detectGrid(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height), p = g.p;
+  // window around the Pocket, snapped outward to the art-pixel grid
+  const left = SRC_CX - SRC_WIN / 2, right = SRC_CX + SRC_WIN / 2;
+  const x0 = g.ox + Math.floor((left - g.ox) / p) * p, x1 = g.ox + Math.ceil((right - g.ox) / p) * p;
+  const y0 = g.oy + Math.floor((0 - g.oy) / p) * p, y1 = Math.min(c.height, g.oy + Math.ceil((SRC_H - g.oy) / p) * p);
+  const pw = Math.round((x1 - x0) / p), ph = Math.round((y1 - y0) / p);
+  const n = document.createElement('canvas'); n.width = pw; n.height = ph;
+  const nx = n.getContext('2d', { willReadFrequently: true });
+  const src = x.getImageData(0, 0, c.width, c.height).data, out = nx.createImageData(pw, ph);
+  for (let j = 0; j < ph; j++) for (let i = 0; i < pw; i++) {
+    const sx = Math.min(c.width - 1, Math.round(x0 + (i + 0.5) * p)), sy = Math.min(c.height - 1, Math.round(y0 + (j + 0.5) * p)), a = (sy * c.width + sx) * 4, b = (j * pw + i) * 4;
+    out.data[b] = src[a]; out.data[b + 1] = src[a + 1]; out.data[b + 2] = src[a + 2]; out.data[b + 3] = 255;
+  }
+  nx.putImageData(out, 0, 0);
+  return { img: n, pw, ph, p };
+}
+function hiFor(ai) { if (!hiWanted() || ai < 0) return null; const e = hi.get(ai); return e && e.img ? e : null; }
+function updateHiBadge() {
+  const el = root && $('#tlHi', root); if (!el) return;
+  const busy = hiWanted() && (hiActive > 0 || hiQueue.length > 0 || (!stems && stemsLoad));
+  el.hidden = !busy;
+}
+
 const PLOT = ['#2a1b11', '#16291a', '#2d2214'];
 const RIM = ['rgba(0,0,0,0)', 'rgba(143,212,106,.38)', 'rgba(255,210,122,.6)'];
 function drawTile(j, s, ai, c = bg, scale = 1, alpha = 1, rect = null) {
@@ -203,6 +296,15 @@ function drawTile(j, s, ai, c = bg, scale = 1, alpha = 1, rect = null) {
   }
   const T = tiles, li = ai % T.per, sx = (li % T.cols) * T.w, sy = Math.floor(li / T.cols) * T.h;
   const w = (cell - gap * 2) * scale, h = (cellH - gap * 2) * scale, dx = x + cell / 2 - w / 2, dy = y + cellH - gap - h;
+  const hiE = hiFor(ai);
+  if (hiE) {
+    // crisp pixel art: whole-number enlargement of the native pixels when it fits, otherwise the largest clean fit
+    let k = Math.floor(Math.min(w / hiE.pw, h / hiE.ph)); if (k < 1) k = Math.min(w / hiE.pw, h / hiE.ph);
+    const dw = hiE.pw * k, dh = hiE.ph * k;
+    c.imageSmoothingEnabled = k < 1; c.imageSmoothingQuality = 'high'; c.globalAlpha = alpha;
+    c.drawImage(hiE.img, dx + (w - dw) / 2, dy + (h - dh) / 2, dw, dh);
+    c.globalAlpha = 1; return;
+  }
   c.imageSmoothingEnabled = !(sub && cell > tiles.w * 1.5); c.imageSmoothingQuality = 'high'; c.globalAlpha = alpha;   // big single pictures: crisp pixel-art blocks instead of blur
   c.drawImage(sheets[(ai / T.per) | 0], sx, sy, T.w, T.h, dx, dy, w, h);
   c.globalAlpha = 1;
@@ -220,7 +322,7 @@ function rectOf(j) {
 function layoutSub() {
   if (!sub || !focus || !W) { SL = null; return; }
   const ids = (focus.type === 'id' ? [focus.id] : focus.ids).map((i) => i - 1), n = ids.length, cssW = $('#tlWrap', root)?.clientWidth || 1000;
-  const narrow = cssW < 620, padX = W * (narrow ? 0.03 : 0.035), top = H * (narrow ? 0.2 : 0.15), bot = H * (narrow ? 0.19 : 0.14), aw = W - padX * 2, ah = H - top - bot;
+  const narrow = cssW < 620, one0 = n === 1, padX = W * (one0 ? 0.02 : narrow ? 0.03 : 0.035), top = H * (one0 ? (narrow ? 0.185 : 0.1) : narrow ? 0.2 : 0.15), bot = H * (one0 ? (narrow ? 0.145 : 0.09) : narrow ? 0.19 : 0.14), aw = W - padX * 2, ah = H - top - bot;
   let best = null;
   for (let cols = 1; cols <= n; cols++) {
     const rows = Math.ceil(n / cols), gap = n === 1 ? 0 : Math.min(aw / cols, ah / rows) * 0.06;
@@ -540,6 +642,7 @@ function applyRange(wasSub, oldStart) {
   else if (focus.type === 'id') tMin = D.tok[focus.id - 1][0];
   else tMin = Math.min(...focus.ids.map((id) => D.tok[id - 1][0]));
   layoutSub();
+  prepareHi();
   buildSamples();
   if (t < tMin) t = tMin;
   if (wasSub !== sub) { if (sub) { pause(); setT(tMin, true); play(); } else if (t < allMin) t = allMin; }
@@ -610,7 +713,12 @@ function composeCard(c, w, h, opts = {}) {
   c.fillStyle = '#120b07'; c.fillRect(0, 0, w, h);
   const glow = c.createRadialGradient(w * 0.3, h * 0.5, 0, w * 0.3, h * 0.5, w * 0.7); glow.addColorStop(0, 'rgba(233,165,90,.14)'); glow.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = glow; c.fillRect(0, 0, w, h);
   const gw = opts.square ? Math.round(w * 0.9) : Math.round((h - 80) * 1.25), gh = Math.round(gw * 0.8), sq = gw, gx = opts.square ? Math.round((w - gw) / 2) : 40, gy = opts.square ? Math.round(h * 0.2) : Math.round((h - gh) / 2);
-  c.save(); c.beginPath(); c.roundRect(gx, gy, gw, gh, 18); c.clip(); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.drawImage(cv, gx, gy, gw, gh); c.restore();
+  c.save(); c.beginPath(); c.roundRect(gx, gy, gw, gh, 18); c.clip(); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; if (sub && focus && focus.type === 'id' && SL) {   // one Pocket: crop the canvas to its picture so it fills the card, with little dead space
+      const rc = rectOf(SL.ids[0]), k = Math.max(gw / rc[2], gh / rc[3]);
+      c.imageSmoothingEnabled = false;
+      c.drawImage(cv, rc[0], rc[1], rc[2], rc[3], gx + (gw - rc[2] * k) / 2, gy + (gh - rc[3] * k) / 2, rc[2] * k, rc[3] * k);
+    } else { c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.drawImage(cv, gx, gy, gw, gh); }
+    c.restore();
   c.strokeStyle = 'rgba(255,236,210,.14)'; c.lineWidth = 2; c.beginPath(); c.roundRect(gx, gy, gw, gh, 18); c.stroke();
   const serif = '"Fraunces", Georgia, serif', sans = '"Inter", system-ui, sans-serif', cc = cardCounts();
   if (opts.square) {

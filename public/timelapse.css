@@ -123,3 +123,6 @@ body.tl-on .hero .tagline{max-width:46rem}
 .tl-modes button[aria-selected=true]{background:var(--ink);color:var(--panel)}
 @media (max-width:560px){.tl-modes{justify-self:stretch}.tl-modes button{flex:1;padding:9px 8px}}
 .tl-events button.now,.tl-strip button.now{background:rgba(255,236,210,.07)}
+.tl-hi{position:absolute;left:50%;bottom:58px;transform:translateX(-50%);z-index:3;display:flex;align-items:center;gap:8px;padding:7px 13px;border-radius:99px;background:rgba(18,11,7,.78);border:1px solid rgba(255,236,210,.14);color:#f3e6cf;font:600 12px/1 var(--sans);pointer-events:none;backdrop-filter:blur(6px)}
+.tl-hi[hidden]{display:none}
+.tl-hi span{display:block;width:12px;height:12px;border-radius:50%;border:2px solid rgba(243,230,207,.25);border-top-color:#f3e6cf;animation:tlSpin .7s linear infinite}
