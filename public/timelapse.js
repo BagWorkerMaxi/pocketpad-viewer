@@ -1,10 +1,11 @@
 // Garden Timelapse: all 2,500 Pockets growing from mint day to today, each tile changing stage at the
-// moment it really did on-chain (public chain logs, see scripts/timelapse.mjs). Canvas only, free, no sign-in.
-const V = '20261209tl1';
+// moment it really did on-chain (public chain logs, see scripts/timelapse.mjs). Every tile shows that Pocket's OWN picture from that
+// moment (Pocket Pad's public image store, see scripts/timelapse-art.py). Canvas only, free, no sign-in.
+const V = '20261209tl2';
 const $ = (s, el = document) => el.querySelector(s);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const ease = (x) => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
-const N = 2500, COLS = 50;
+const N = 2500, COLS = 50, ROWS = 50;
 const SPEEDS = [0.5, 1, 2, 4];
 const DAY = 86400;
 const BASE_RATE = DAY / 1.25; // sim seconds per real second at 1x: about 1.25 s per day
@@ -14,8 +15,8 @@ const NAME = ['Seed', 'Plant', 'Spirit'];
 let root = null, ctx = null, opened = 0;
 let D = null, tiles = null, atlas = null, loading = null;
 let tMin = 0, tMax = 0, t = 0, playing = false, speed = 1, last = 0, raf = 0, useUTC = false;
-let stage = new Int8Array(N).fill(-2), counts = [0, 0, 0], art = null;
-let cv = null, g = null, base = null, bg = null, W = 0, cell = 0, ox = 0, dpr = 1, ro = null;
+let stage = new Int8Array(N).fill(-2), aidx = new Int32Array(N).fill(-9), counts = [0, 0, 0], art = null;
+let cv = null, g = null, base = null, bg = null, W = 0, H = 0, cell = 0, cellH = 0, dpr = 1, ro = null;
 let fx = [], cam = { s: 1, x: 0.5, y: 0.5 }, camT = { s: 1, x: 0.5, y: 0.5 };
 let first = null, mintEnd = 0, moment = null, momentDone = false, mintToast = false;
 let focus = null, focusSet = null, hoverJ = -1;
@@ -27,33 +28,21 @@ function loadAll() {
   if (loading) return loading;
   loading = Promise.all([
     fetch('/data/timelapse.json').then((r) => { if (!r.ok) throw new Error('timelapse'); return r.json(); }),
-    fetch('/mosaic/tiles.json').then((r) => { if (!r.ok) throw new Error('tiles'); return r.json(); }),
-    new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('atlas')); i.src = '/mosaic/tiles.webp'; }),
-  ]).then(([d, m, im]) => { D = d; tiles = m; atlas = im; });
+    fetch('/timelapse/art.json').then((r) => { if (!r.ok) throw new Error('art'); return r.json(); }),
+  ]).then(([d, m]) => new Promise((res, rej) => { const i = new Image(); i.onload = () => { D = d; tiles = m; atlas = i; res(); }; i.onerror = () => rej(new Error('atlas')); i.src = '/timelapse/tiles.webp?v=' + m.v; }));
   loading.catch(() => { loading = null; });
   return loading;
 }
-// which atlas tile to show for token j in stage s. Only today's art is public, so an earlier stage borrows
-// a same-kind Pocket that is in that stage today (falls back to any Pocket in that stage).
-function buildArt() {
-  const byId = ctx.byId();
-  const idx = new Map(tiles.ids.map((id, k) => [id, k]));
-  const pools = [new Map(), new Map(), new Map()], any = [[], [], []];
-  tiles.ids.forEach((id, k) => { const s = tiles.stage[k]; const sp = byId.get(id)?.sp ?? -1; if (!pools[s].has(sp)) pools[s].set(sp, []); pools[s].get(sp).push(k); any[s].push(k); });
-  art = [new Int16Array(N), new Int16Array(N), new Int16Array(N)];
-  for (let j = 0; j < N; j++) {
-    const id = j + 1, own = idx.get(id) ?? 0, cur = tiles.stage[own], sp = byId.get(id)?.sp ?? -1;
-    for (let s = 0; s < 3; s++) {
-      if (s === cur) { art[s][j] = own; continue; }
-      const pool = pools[s].get(sp) || any[s] || []; art[s][j] = pool.length ? pool[(id * 7919) % pool.length] : own;
-    }
-  }
+// the picture to show for token j: seed, plant (which growth: pc = how many times it has been planted so far) or spirit
+function artFor(j, s, pc) {
+  const r = tiles.art[j];
+  return s === 0 ? r[0] : s === 2 ? r[1] : (r[1 + Math.max(1, pc)] ?? r[r.length - 1]);
 }
 function stageAt(a, tt) {
-  if (tt < a[0]) return [-1, -Infinity];
-  let s = 0, at = a[0];
-  for (let k = 1; k < a.length; k += 2) { if (a[k + 1] > tt) break; s = a[k] === 1 ? 1 : a[k] === 2 ? 0 : 2; at = a[k + 1]; }
-  return [s, at];
+  if (tt < a[0]) return [-1, -Infinity, 0];
+  let s = 0, at = a[0], pc = 0;
+  for (let k = 1; k < a.length; k += 2) { if (a[k + 1] > tt) break; if (a[k] === 1) pc++; s = a[k] === 1 ? 1 : a[k] === 2 ? 0 : 2; at = a[k + 1]; }
+  return [s, at, pc];
 }
 function prep() {
   tMax = D.t1 - D.t0; tMin = -2 * 3600;
@@ -106,7 +95,7 @@ function paintShell() {
           <div class="tl-row"><button type="button" class="tl-btn" id="tlClip">Record clip</button><button type="button" class="tl-btn ghost" id="tlImg">Share image</button></div>
           <div class="tl-out" id="tlOut" hidden></div>
         </div>
-        <p class="tl-foot">Every change happens at its real time, read from the Pockets contract on-chain. Times are in your local time unless you switch to UTC. Only today's art is public, so earlier stages borrow a Pocket of the same kind.</p>
+        <p class="tl-foot">Every change happens at its real time, read from the Pockets contract on-chain, and every tile is that Pocket's own picture from that moment. A plant shows how it looked at the end of that growth. Times are in your local time unless you switch to UTC.</p>
       </aside>
     </div>
     <p class="tl-foot tl-foot-bot">A free Pocket Viewer tool. Unofficial, not affiliated with Pocket Pad. <a href="#/soil">Back to Pocket Viewer</a></p>
@@ -150,30 +139,33 @@ function resize() {
   if (!cv || !D) return;
   const wrap = $('#tlWrap', root); const css = wrap.clientWidth; if (!css) return;
   dpr = Math.min(2, window.devicePixelRatio || 1);
-  W = Math.round(css * dpr); cv.width = W; cv.height = W;
-  cell = Math.floor(W / COLS); ox = Math.floor((W - cell * COLS) / 2);
-  base = document.createElement('canvas'); base.width = W; base.height = W;
+  cell = Math.max(4, Math.floor(css * dpr / COLS)); cellH = Math.round(cell * tiles.h / tiles.w);
+  W = cell * COLS; H = cellH * ROWS; cv.width = W; cv.height = H;
+  base = document.createElement('canvas'); base.width = W; base.height = H;
   bg = base.getContext('2d');
-  bg.fillStyle = '#120b07'; bg.fillRect(0, 0, W, W);
-  for (let j = 0; j < N; j++) drawTile(j, stage[j]);
+  bg.fillStyle = '#120b07'; bg.fillRect(0, 0, W, H);
+  for (let j = 0; j < N; j++) drawTile(j, stage[j], aidx[j]);
   const r = graph.parentElement.getBoundingClientRect();
   graph.width = Math.round(r.width * dpr); graph.height = Math.round(r.height * dpr);
   drawGraph(); kick();
 }
-function tileXY(j) { return [ox + (j % COLS) * cell, ox + Math.floor(j / COLS) * cell]; }
+function tileXY(j) { return [(j % COLS) * cell, Math.floor(j / COLS) * cellH]; }
 const PLOT = ['#2a1b11', '#16291a', '#2d2214'];
-function drawTile(j, s, c = bg, scale = 1, alpha = 1) {
+const RIM = ['rgba(0,0,0,0)', 'rgba(143,212,106,.38)', 'rgba(255,210,122,.6)'];
+function drawTile(j, s, ai, c = bg, scale = 1, alpha = 1) {
   const [x, y] = tileXY(j), gap = cell >= 10 ? 1 : 0;
-  c.fillStyle = s < 0 ? '#160e09' : PLOT[s];
-  c.fillRect(x + gap, y + gap, cell - gap * 2, cell - gap * 2);
-  if (s < 0) { if (cell >= 8) { c.fillStyle = 'rgba(255,236,210,.05)'; c.fillRect(x + cell / 2 - 1, y + cell / 2 - 1, 2, 2); } return; }
-  if (s === 2) { const gr = c.createRadialGradient(x + cell / 2, y + cell / 2, 0, x + cell / 2, y + cell / 2, cell * 0.62); gr.addColorStop(0, 'rgba(255,214,130,.7)'); gr.addColorStop(1, 'rgba(255,214,130,0)'); c.fillStyle = gr; c.fillRect(x, y, cell, cell); }
-  else if (s === 1) { const gr = c.createRadialGradient(x + cell / 2, y + cell * 0.8, 0, x + cell / 2, y + cell * 0.8, cell * 0.55); gr.addColorStop(0, 'rgba(150,226,108,.42)'); gr.addColorStop(1, 'rgba(143,212,106,0)'); c.fillStyle = gr; c.fillRect(x, y, cell, cell); }
-  const k = art[s][j], T = tiles.tile, sx = (k % tiles.cols) * T, sy = Math.floor(k / tiles.cols) * T;
-  const d = (cell - gap * 2) * scale, dx = x + cell / 2 - d / 2, dy = y + cell - gap - d;
-  c.imageSmoothingEnabled = cell < T; c.globalAlpha = alpha * (s === 0 ? 0.88 : 1);
-  c.drawImage(atlas, sx, sy, T, T, dx, dy, d, d);
+  if (s < 0 || ai < 0) {
+    c.fillStyle = '#160e09'; c.fillRect(x + gap, y + gap, cell - gap * 2, cellH - gap * 2);
+    if (s >= 0) { c.fillStyle = PLOT[s]; c.fillRect(x + gap, y + gap, cell - gap * 2, cellH - gap * 2); }
+    else if (cell >= 8) { c.fillStyle = 'rgba(255,236,210,.05)'; c.fillRect(x + cell / 2 - 1, y + cellH / 2 - 1, 2, 2); }
+    return;
+  }
+  const T = tiles, sx = (ai % T.cols) * T.w, sy = Math.floor(ai / T.cols) * T.h;
+  const w = (cell - gap * 2) * scale, h = (cellH - gap * 2) * scale, dx = x + cell / 2 - w / 2, dy = y + cellH - gap - h;
+  c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.globalAlpha = alpha;
+  c.drawImage(atlas, sx, sy, T.w, T.h, dx, dy, w, h);
   c.globalAlpha = 1;
+  if (s > 0 && scale === 1) { c.strokeStyle = RIM[s]; c.lineWidth = 1; c.strokeRect(x + gap + 0.5, y + gap + 0.5, cell - gap * 2 - 1, cellH - gap * 2 - 1); }
 }
 
 // ------------------------------------------------------------------------------------------------ time
@@ -187,15 +179,15 @@ function setT(nt, user) {
 function update(mode) {
   const now = performance.now();
   for (let j = 0; j < N; j++) {
-    const s = stageAt(D.tok[j], t)[0];
-    if (s === stage[j]) continue;
-    const old = stage[j]; stage[j] = s;
-    if (old > -2) { if (old >= 0) counts[old]--; }
-    if (s >= 0) counts[s]++;
-    if (bg) drawTile(j, s);
-    if (mode === 'anim' && old > -2) {
+    const [s, , pc] = stageAt(D.tok[j], t);
+    const ai = s < 0 ? -1 : artFor(j, s, pc);
+    if (s === stage[j] && ai === aidx[j]) continue;
+    const old = stage[j], oldAi = aidx[j]; stage[j] = s; aidx[j] = ai;
+    if (s !== old) { if (old >= 0) counts[old]--; if (s >= 0) counts[s]++; }
+    if (bg) drawTile(j, s, ai);
+    if (mode === 'anim' && old > -2 && s !== old) {
       const kind = s === -1 ? null : old === -1 ? 'mint' : s === 1 ? 'plant' : s === 2 ? 'spirit' : 'reset';
-      if (kind) { fx.push({ j, kind, from: old, start: now }); if (fx.length > 420) fx.splice(0, fx.length - 420); }
+      if (kind) { fx.push({ j, kind, from: old, fromAi: oldAi, toAi: ai, start: now }); if (fx.length > 420) fx.splice(0, fx.length - 420); }
     }
   }
   hud();
@@ -240,7 +232,7 @@ function frame(now) {
 }
 function centerOf(j, s) {
   const [x, y] = tileXY(j); const half = 0.5 / s;
-  return { x: clamp((x + cell / 2) / W, half, 1 - half), y: clamp((y + cell / 2) / W, half, 1 - half) };
+  return { x: clamp((x + cell / 2) / W, half, 1 - half), y: clamp((y + cellH / 2) / H, half, 1 - half) };
 }
 function focusCam() {
   if (focusSet && focusSet.size === 1) { const j = focusSet.values().next().value; return { s: 2.2, ...centerOf(j, 2.2) }; }
@@ -251,9 +243,9 @@ function focusCam() {
 function draw(now) {
   if (!base) return;
   g.setTransform(1, 0, 0, 1, 0, 0);
-  g.fillStyle = '#100906'; g.fillRect(0, 0, W, W);
-  g.setTransform(cam.s, 0, 0, cam.s, W / 2 - cam.x * W * cam.s, W / 2 - cam.y * W * cam.s);
-  g.imageSmoothingEnabled = false; // pixel art stays crisp when the camera zooms in
+  g.fillStyle = '#100906'; g.fillRect(0, 0, W, H);
+  g.setTransform(cam.s, 0, 0, cam.s, W / 2 - cam.x * W * cam.s, H / 2 - cam.y * H * cam.s);
+  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
   g.drawImage(base, 0, 0);
   for (const f of fx) drawFx(f, now);
   if (focusSet) drawFocus(now);
@@ -261,27 +253,27 @@ function draw(now) {
     const [x, y] = tileXY(first.j), p = (now - moment.start) / 1000;
     g.save(); g.globalCompositeOperation = 'lighter';
     const r = cell * (1.2 + 0.25 * Math.sin(p * 4));
-    const gr = g.createRadialGradient(x + cell / 2, y + cell / 2, 0, x + cell / 2, y + cell / 2, r * 2.2); gr.addColorStop(0, 'rgba(255,220,140,.55)'); gr.addColorStop(1, 'rgba(255,220,140,0)');
-    g.fillStyle = gr; g.fillRect(x - r * 2, y - r * 2, cell + r * 4, cell + r * 4); g.restore();
+    const gr = g.createRadialGradient(x + cell / 2, y + cellH / 2, 0, x + cell / 2, y + cellH / 2, r * 2.2); gr.addColorStop(0, 'rgba(255,220,140,.55)'); gr.addColorStop(1, 'rgba(255,220,140,0)');
+    g.fillStyle = gr; g.fillRect(x - r * 2, y - r * 2, cell + r * 4, cellH + r * 4); g.restore();
   }
   g.setTransform(1, 0, 0, 1, 0, 0);
   // vignette
-  const v = g.createRadialGradient(W / 2, W / 2, W * 0.35, W / 2, W / 2, W * 0.75);
-  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(8,4,2,.55)'); g.fillStyle = v; g.fillRect(0, 0, W, W);
+  const v = g.createRadialGradient(W / 2, H / 2, H * 0.35, W / 2, H / 2, W * 0.72);
+  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(8,4,2,.55)'); g.fillStyle = v; g.fillRect(0, 0, W, H);
 }
 function drawFx(f, now) {
-  const p = (now - f.start) / 1000; const [x, y] = tileXY(f.j); const cx = x + cell / 2, cy = y + cell / 2;
+  const p = (now - f.start) / 1000; const [x, y] = tileXY(f.j); const cx = x + cell / 2, cy = y + cellH / 2;
   if (f.kind === 'mint') {
     if (p > 0.7) return; const a = 1 - ease(p / 0.7);
-    g.fillStyle = 'rgba(22,14,9,' + a.toFixed(3) + ')'; g.fillRect(x, y, cell, cell);
-    g.fillStyle = 'rgba(255,236,190,' + (a * 0.5).toFixed(3) + ')'; g.fillRect(cx - cell * 0.08, y + cell * (0.15 + 0.5 * ease(p / 0.7)), cell * 0.16, cell * 0.16);
+    g.fillStyle = 'rgba(22,14,9,' + a.toFixed(3) + ')'; g.fillRect(x, y, cell, cellH);
+    g.fillStyle = 'rgba(255,236,190,' + (a * 0.5).toFixed(3) + ')'; g.fillRect(cx - cell * 0.08, y + cellH * (0.15 + 0.5 * ease(p / 0.7)), cell * 0.16, cell * 0.16);
     return;
   }
   if (f.kind === 'reset') {
     if (p > 1.1) return; const a = 1 - p / 1.1;
-    g.save(); g.globalAlpha = a * 0.8; drawTile(f.j, 1, g, 1 - 0.6 * ease(p / 0.8), 1); g.restore();
-    g.fillStyle = 'rgba(40,24,16,' + (a * 0.35).toFixed(3) + ')'; g.fillRect(x, y, cell, cell);
-    g.strokeStyle = 'rgba(214,150,120,' + (a * 0.6).toFixed(3) + ')'; g.lineWidth = Math.max(1, cell * 0.06); g.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
+    g.save(); drawTile(f.j, 1, f.fromAi, g, 1 - 0.45 * ease(p / 0.8), a * 0.85); g.restore();
+    g.fillStyle = 'rgba(40,24,16,' + (a * 0.35).toFixed(3) + ')'; g.fillRect(x, y, cell, cellH);
+    g.strokeStyle = 'rgba(214,150,120,' + (a * 0.6).toFixed(3) + ')'; g.lineWidth = Math.max(1, cell * 0.06); g.strokeRect(x + 1, y + 1, cell - 2, cellH - 2);
     return;
   }
   const spirit = f.kind === 'spirit', dur = spirit ? 1.4 : 1.0; if (p > dur) return;
@@ -297,17 +289,17 @@ function drawFx(f, now) {
   if (spirit) { const h = cell * 3.2 * ease(q); const lg = g.createLinearGradient(0, cy - h, 0, cy); lg.addColorStop(0, 'rgba(255,230,170,0)'); lg.addColorStop(1, 'rgba(255,230,170,' + (a * 0.5).toFixed(3) + ')'); g.fillStyle = lg; g.fillRect(cx - cell * 0.25, cy - h, cell * 0.5, h); }
   g.restore();
   const pop = q < 0.35 ? 1 + 0.35 * Math.sin((q / 0.35) * Math.PI) : 1;
-  if (pop > 1.01) { g.save(); drawTile(f.j, spirit ? 2 : 1, g, pop, 1); g.restore(); }
+  if (pop > 1.01) { g.save(); drawTile(f.j, spirit ? 2 : 1, f.toAi, g, pop, 1); g.restore(); }
 }
 function drawFocus(now) {
   g.save();
   g.fillStyle = 'rgba(10,6,3,.66)';
-  g.beginPath(); g.rect(-W, -W, W * 3, W * 3);
-  for (const j of focusSet) { const [x, y] = tileXY(j); g.rect(x + cell, y, -cell, cell); }
+  g.beginPath(); g.rect(-W, -H, W * 3, H * 3);
+  for (const j of focusSet) { const [x, y] = tileXY(j); g.rect(x + cell, y, -cell, cellH); }
   g.fill('evenodd');
   const pulse = 0.55 + 0.45 * Math.sin(now / 320);
   g.strokeStyle = 'rgba(255,214,140,' + pulse.toFixed(3) + ')'; g.lineWidth = Math.max(1.5, cell * 0.09) / Math.max(1, cam.s * 0.7);
-  for (const j of focusSet) { const [x, y] = tileXY(j); g.strokeRect(x + 0.5, y + 0.5, cell - 1, cell - 1); }
+  for (const j of focusSet) { const [x, y] = tileXY(j); g.strokeRect(x + 0.5, y + 0.5, cell - 1, cellH - 1); }
   g.restore();
 }
 function drawGraph() {
@@ -360,10 +352,10 @@ function startMoment(now) {
   el.hidden = false; requestAnimationFrame(() => el.classList.add('on'));
 }
 function tileAt(e) {
-  if (!W) return -1;
-  const r = cv.getBoundingClientRect(); const px = (e.clientX - r.left) * dpr, py = (e.clientY - r.top) * dpr;
-  const wx = (px - (W / 2 - cam.x * W * cam.s)) / cam.s, wy = (py - (W / 2 - cam.y * W * cam.s)) / cam.s;
-  const c = Math.floor((wx - ox) / cell), rr = Math.floor((wy - ox) / cell);
+  if (!W || !H) return -1;
+  const r = cv.getBoundingClientRect(); const px = (e.clientX - r.left) / r.width * W, py = (e.clientY - r.top) / r.height * H;
+  const wx = (px - (W / 2 - cam.x * W * cam.s)) / cam.s, wy = (py - (H / 2 - cam.y * H * cam.s)) / cam.s;
+  const c = Math.floor(wx / cell), rr = Math.floor(wy / cellH);
   if (c < 0 || rr < 0 || c >= COLS || rr >= COLS) return -1;
   const j = rr * COLS + c; return j < N ? j : -1;
 }
@@ -396,9 +388,13 @@ function setFocus(q, push) {
   renderFocus(); kick();
 }
 function eventsOf(id) {
-  const a = D.tok[id - 1]; const out = [{ k: 'mint', t: a[0], label: 'Minted as a Seed' }];
-  for (let k = 1; k < a.length; k += 2) out.push({ k: ['', 'plant', 'reset', 'spirit'][a[k]], t: a[k + 1], label: a[k] === 1 ? 'Planted · first water' : a[k] === 2 ? 'Back to a Seed · reset when it changed hands' : 'Became a Spirit' });
+  const a = D.tok[id - 1], row = tiles.art[id - 1]; let pc = 0; const out = [{ k: 'mint', t: a[0], label: 'Minted as a Seed', ai: row[0] }];
+  for (let k = 1; k < a.length; k += 2) { if (a[k] === 1) pc++; out.push({ k: ['', 'plant', 'reset', 'spirit'][a[k]], t: a[k + 1], ai: a[k] === 1 ? row[1 + pc] : a[k] === 2 ? row[0] : row[1], label: a[k] === 1 ? 'Planted · first water' : a[k] === 2 ? 'Back to a Seed · reset when it changed hands' : 'Became a Spirit' }); }
   return out;
+}
+function thumb(ai) {
+  if (ai == null || ai < 0) return '<i class="tl-th"></i>';
+  return '<i class="tl-th" style="background-image:url(/timelapse/tiles.webp?v=' + tiles.v + ');background-size:' + tiles.cols * tiles.w + 'px auto;background-position:-' + (ai % tiles.cols) * tiles.w + 'px -' + Math.floor(ai / tiles.cols) * tiles.h + 'px"></i>';
 }
 function renderFocus() {
   const el = $('#tlFocus', root); if (!focus) { el.hidden = true; return; }
@@ -406,8 +402,8 @@ function renderFocus() {
   if (focus.type === 'id') {
     const ev = eventsOf(focus.id), now = stageAt(D.tok[focus.id - 1], tMax)[0];
     el.innerHTML = `<div class="tl-fhead"><b>Pocket #${focus.id}</b><span class="tl-pill" data-s="${now}">${NAME[now]} today</span><button type="button" class="tl-x" data-clear aria-label="Stop following">×</button></div>
-      <ol class="tl-events">${ev.map((e) => `<li data-k="${e.k}"><button type="button" data-t="${e.t}"><i></i><span>${e.label}</span><time>${fmt(e.t)}</time></button></li>`).join('')}</ol>
-      <p class="tl-fnote">Tap a moment to jump there.</p>`;
+      <ol class="tl-events">${ev.map((e) => `<li data-k="${e.k}"><button type="button" data-t="${e.t}">${thumb(e.ai)}<span>${e.label}</span><time>${fmt(e.t)}</time></button></li>`).join('')}</ol>
+      <p class="tl-fnote">Each picture is how this Pocket looked then. Tap a moment to jump there.</p>`;
   } else {
     const c = [0, 0, 0]; for (const id of focus.ids) c[stageAt(D.tok[id - 1], tMax)[0]]++;
     const short = focus.addr.slice(0, 6) + '…' + focus.addr.slice(-4);
@@ -424,22 +420,22 @@ function renderFocus() {
 function composeCard(c, w, h, opts = {}) {
   c.fillStyle = '#120b07'; c.fillRect(0, 0, w, h);
   const glow = c.createRadialGradient(w * 0.3, h * 0.5, 0, w * 0.3, h * 0.5, w * 0.7); glow.addColorStop(0, 'rgba(233,165,90,.14)'); glow.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = glow; c.fillRect(0, 0, w, h);
-  const sq = opts.square ? Math.round(w * 0.76) : h - 80, gx = opts.square ? Math.round((w - sq) / 2) : 40, gy = opts.square ? Math.round(h * 0.125) : 40;
-  c.save(); c.beginPath(); c.roundRect(gx, gy, sq, sq, 18); c.clip(); c.imageSmoothingEnabled = true; c.drawImage(opts.src || cv, gx, gy, sq, sq); c.restore();
-  c.strokeStyle = 'rgba(255,236,210,.14)'; c.lineWidth = 2; c.beginPath(); c.roundRect(gx, gy, sq, sq, 18); c.stroke();
+  const gw = opts.square ? Math.round(w * 0.9) : Math.round((h - 80) * 1.25), gh = Math.round(gw * 0.8), sq = gw, gx = opts.square ? Math.round((w - gw) / 2) : 40, gy = opts.square ? Math.round(h * 0.2) : Math.round((h - gh) / 2);
+  c.save(); c.beginPath(); c.roundRect(gx, gy, gw, gh, 18); c.clip(); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.drawImage(opts.src || cv, gx, gy, gw, gh); c.restore();
+  c.strokeStyle = 'rgba(255,236,210,.14)'; c.lineWidth = 2; c.beginPath(); c.roundRect(gx, gy, gw, gh, 18); c.stroke();
   const serif = '"Fraunces", Georgia, serif', sans = '"Inter", system-ui, sans-serif';
   if (opts.square) {
     c.fillStyle = '#f3e6cf'; c.font = '700 ' + Math.round(w * 0.05) + 'px ' + serif; c.textBaseline = 'alphabetic';
     c.fillText('Garden Timelapse', gx, gy - w * 0.035);
     c.textAlign = 'right'; c.fillStyle = '#e9a55a'; c.font = '600 ' + Math.round(w * 0.024) + 'px ' + sans;
     c.fillText(t < 0 ? 'Before mint' : fmt(t), gx + sq, gy - w * 0.04); c.textAlign = 'left';
-    const y = gy + sq + w * 0.055; let x = gx;
+    const y = gy + gh + w * 0.06; let x = gx;
     c.font = '600 ' + Math.round(w * 0.026) + 'px ' + sans;
     for (let s = 0; s < 3; s++) { c.fillStyle = [COL.seed, COL.plant, COL.spirit][s]; c.beginPath(); c.arc(x + 8, y - w * 0.009, w * 0.009, 0, Math.PI * 2); c.fill(); c.fillStyle = '#f3e6cf'; const tx = counts[s].toLocaleString() + ' ' + NAME[s] + 's'; c.fillText(tx, x + 24, y); x += c.measureText(tx).width + w * 0.04; }
     c.fillStyle = '#b59c7d'; c.font = '500 ' + Math.round(w * 0.02) + 'px ' + sans; c.fillText('Pocket Viewer · pocketviewer.garden', gx, y + w * 0.038);
     return;
   }
-  const tx = gx + sq + 48, tw = w - tx - 48;
+  const tx = gx + gw + 48, tw = w - tx - 48;
   c.fillStyle = '#e9a55a'; c.font = '600 20px ' + sans; c.fillText('POCKET VIEWER', tx, 96);
   c.fillStyle = '#f3e6cf'; c.font = '700 54px ' + serif; c.fillText('Garden', tx, 160); c.fillText('Timelapse', tx, 218);
   c.fillStyle = '#b59c7d'; c.font = '500 22px ' + sans; c.fillText(t < 0 ? 'Before mint' : fmt(t), tx, 262); c.fillText(t < 0 ? '' : 'Day ' + dayN(t) + ' since mint', tx, 292);
@@ -503,7 +499,7 @@ export async function openTimelapse(c, arg) {
   try { await loadAll(); } catch { if (my === opened && root) root.innerHTML = '<p class="bn-err">Could not load the timelapse. <a href="#/soil">Back to Pocket Viewer</a></p>'; return; }
   if (my !== opened || !root) return;
   for (let i = 0; i < 40 && !ctx.byId().size; i++) await new Promise((r) => setTimeout(r, 100));
-  if (!art) { buildArt(); prep(); t = tMin; stage.fill(-2); counts = [0, 0, 0]; update('jump'); }
+  if (!art) { art = true; prep(); t = tMin; stage.fill(-2); aidx.fill(-9); counts = [0, 0, 0]; update('jump'); }
   $('#tlBusy', root)?.remove();
   resize(); hud();
   if (arg) setFocus(arg, false); else if (focus) setFocus(null, false);
@@ -515,6 +511,6 @@ export function closeTimelapse() {
   ro?.disconnect(); ro = null;
   if (root) root.innerHTML = '';
   root = null; base = null; cv = null; opened++; fx = []; moment = null; openTimelapse.auto = false;
-  stage.fill(-2); counts = [0, 0, 0]; art = null; focus = null; focusSet = null;
+  stage.fill(-2); aidx.fill(-9); counts = [0, 0, 0]; art = null; focus = null; focusSet = null;
 }
 export const version = V;

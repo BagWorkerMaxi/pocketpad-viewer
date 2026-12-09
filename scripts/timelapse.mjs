@@ -11,6 +11,7 @@ const T = {
   xfer: '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef', // Transfer (mint = from 0x0)
   plant: '0xe29ebc67f7ab4e54286f0294a5468b83aa041b047db4879033e592d1efbd8087', // planted (id; data: ts)
   reset: '0x7ea83dd78ed9666cfce3bd3c58705c5a7a98983bc1223fbd493d4e1c011f4d8d', // reset on transfer (id, from, to)
+  water: '0xb96217ed9df8607595bc62d767a599c8566c7e99736aaae4c89968b8bdf50f84', // watered (id; data: ts, streak, wateredDays)
   spirit: '0xb7e7ad112c486779df08061dedbe4fb893c8149dbf295f62d31596e2ccf1fbd0', // died + revealed (id; data: ordinal, rank, diedTs)
 };
 const K = { plant: 1, reset: 2, spirit: 3 };
@@ -50,15 +51,15 @@ async function blockTimes(blocks, cache) {
 async function main() {
   const t0run = Date.now();
   let prev = null;
-  if (existsSync(OUT) && !process.argv.includes('--full')) { try { prev = JSON.parse(readFileSync(OUT, 'utf8')); if (prev.v !== 1 || !Array.isArray(prev.tok)) prev = null; } catch { prev = null; } }
+  if (existsSync(OUT) && !process.argv.includes('--full')) { try { prev = JSON.parse(readFileSync(OUT, 'utf8')); if (prev.v !== 2 || !Array.isArray(prev.tok) || !Array.isArray(prev.pw)) prev = null; } catch { prev = null; } }
   const head = parseInt(await rpc('eth_blockNumber', []), 16);
   const from = prev ? prev.lastBlock + 1 : FROM;
   if (from > head) { console.log('timelapse: up to date'); return; }
   const raw = [];
-  for (let a = from; a <= head; a += 20000000) await logs([[T.plant, T.reset, T.spirit]], a, Math.min(head, a + 19999999), raw);
+  for (let a = from; a <= head; a += 20000000) await logs([[T.plant, T.reset, T.spirit, T.water]], a, Math.min(head, a + 19999999), raw);
   const mints = [];
   if (!prev) for (let a = from; a <= head; a += 20000000) await logs([T.xfer, ZERO], a, Math.min(head, a + 19999999), mints);
-  const ev = [...mints.map((l) => ({ k: 'mint', id: parseInt(l.topics[3], 16), l })), ...raw.map((l) => ({ k: l.topics[0] === T.plant ? 'plant' : l.topics[0] === T.reset ? 'reset' : 'spirit', id: parseInt(l.topics[1], 16), l }))]
+  const ev = [...mints.map((l) => ({ k: 'mint', id: parseInt(l.topics[3], 16), l })), ...raw.map((l) => ({ k: l.topics[0] === T.plant ? 'plant' : l.topics[0] === T.reset ? 'reset' : l.topics[0] === T.water ? 'water' : 'spirit', id: parseInt(l.topics[1], 16), l }))]
     .map((e) => ({ ...e, b: parseInt(e.l.blockNumber, 16), i: parseInt(e.l.logIndex, 16) }))
     .sort((x, y) => x.b - y.b || x.i - y.i);
 
@@ -66,11 +67,13 @@ async function main() {
   const t0 = prev ? prev.t0 : null;
   const tok = prev ? prev.tok.map((a) => a.slice()) : Array.from({ length: SUPPLY }, () => null);
   const state = tok.map((a) => { if (!a) return null; const last = a.length > 1 ? a[a.length - 2] : 0; return last === K.plant ? 'plant' : last === K.spirit ? 'spirit' : 'seed'; });
+  const pw = prev ? prev.pw.map((a) => a.slice()) : Array.from({ length: SUPPLY }, () => []); // wateredDays reached in each plant period, in order
   const keep = []; // events that change the shown stage
   for (const e of ev) {
     const j = e.id - 1; if (j < 0 || j >= SUPPLY) continue;
     if (e.k === 'mint') { if (state[j] == null) { state[j] = 'seed'; keep.push(e); } }
-    else if (e.k === 'plant' && state[j] === 'seed') { state[j] = 'plant'; e.ts = Number(BigInt(e.l.data.slice(0, 66))); keep.push(e); }
+    else if (e.k === 'plant' && state[j] === 'seed') { state[j] = 'plant'; e.ts = Number(BigInt(e.l.data.slice(0, 66))); keep.push(e); pw[j].push(1); }
+    else if (e.k === 'water' && state[j] === 'plant') { pw[j][pw[j].length - 1] = Number(BigInt('0x' + e.l.data.slice(2).match(/.{64}/g)[2])); }
     else if (e.k === 'reset' && state[j] === 'plant') { state[j] = 'seed'; keep.push(e); }
     else if (e.k === 'spirit' && state[j] !== 'spirit') { state[j] = 'spirit'; keep.push(e); }
   }
@@ -84,7 +87,7 @@ async function main() {
   }
   const missing = tok.filter((a) => !a).length;
   if (missing) throw new Error(missing + ' Pockets have no mint');
-  const out = { v: 1, generatedAt: new Date().toISOString(), lastBlock: head, t0: base, t1: cache[head], kinds: { 1: 'plant', 2: 'reset', 3: 'spirit' }, tok };
+  const out = { v: 2, generatedAt: new Date().toISOString(), lastBlock: head, t0: base, t1: cache[head], kinds: { 1: 'plant', 2: 'reset', 3: 'spirit' }, tok, pw };
   // sanity check against today's snapshot when it is there (warn only)
   if (existsSync(RAW)) {
     try {

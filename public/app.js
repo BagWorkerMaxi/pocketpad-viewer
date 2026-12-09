@@ -452,7 +452,7 @@ function setTimelapse(on, arg) {
   document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', 'false'));
   document.querySelector('meta[name=theme-color]').content = '#1a110b';
   if (was && tlMod) { tlMod.openTimelapse({ byId: () => S.byId }, arg); return; }
-  import('./timelapse.js?v=20261209tl1').then((m) => { tlMod = m; if (!tlOn) return; m.openTimelapse({ byId: () => S.byId }, arg); })
+  import('./timelapse.js?v=20261209tl2').then((m) => { tlMod = m; if (!tlOn) return; m.openTimelapse({ byId: () => S.byId }, arg); })
     .catch(() => { if (el) el.innerHTML = '<p class="bn-err">Could not load the timelapse. <a href="#/soil">Back to Pocket Viewer</a></p>'; });
 }
 
