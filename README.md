@@ -1,4 +1,4 @@
-# Pocket Almanac (unofficial)
+# Pocket Viewer (unofficial)
 
 A free, live field guide to all 2,500 Pocket Pad "Pockets" on Robinhood Chain.
 

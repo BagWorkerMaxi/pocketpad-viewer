@@ -1,6 +1,6 @@
 # Pocket World
 
-Live on Pocket Almanac (single player, free): https://pocket-viewer.vercel.app/#/world
+Live on Pocket Viewer (single player, free): https://pocket-viewer.vercel.app/#/world
 
 Multiplayer is left in the source behind `MP_ENABLED = false` and is not shown or connected on the live site.
 
