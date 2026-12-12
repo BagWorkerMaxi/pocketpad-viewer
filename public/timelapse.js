@@ -20,7 +20,7 @@ let cv = null, g = null, base = null, bg = null, W = 0, H = 0, cell = 0, cellH =
 let fx = [], cam = { s: 1, x: 0.5, y: 0.5 }, camT = { s: 1, x: 0.5, y: 0.5 };
 let first = null, mintEnd = 0, moment = null, momentDone = false, mintToast = false;
 let focus = null, focusSet = null, hoverJ = -1;
-let sub = false, SL = null, viewSamples = null, sampleCache = {}, lastPocket = null, lastWallet = null, pending = null;
+let sub = false, SL = null, viewSamples = null, sampleCache = {}, lastPocket = null, lastWallet = null, lastFocus = null, pending = null;
 let graph = null, gctx = null, samples = null, drag = false;
 let rec = null;
 
@@ -93,7 +93,7 @@ function paintShell() {
   <div class="tl-shell">
     <div class="tl-stage">
       <div class="tl-view-col">
-        <div class="tl-modes" role="tablist" aria-label="View"><button type="button" role="tab" data-mode="all">All</button><button type="button" role="tab" data-mode="pocket">Pocket</button><button type="button" role="tab" data-mode="wallet">Wallet</button></div>
+        <div class="tl-modes" role="tablist" aria-label="View"><button type="button" role="tab" data-mode="all">All</button><button type="button" role="tab" data-mode="focus">Pocket/Wallet</button></div>
         <div class="tl-wrap" id="tlWrap">
           <canvas class="tl-view" id="tlView" aria-label="All 2,500 Pockets as a garden, changing stage over time"></canvas>
           <div class="tl-hud tl-hud-top">
@@ -622,13 +622,13 @@ function setFocus(q, push, viaTab) {
   if (!q) { focus = null; focusSet = null; $('#tlFocus', root).hidden = true; $('#tlQ', root).value = ''; if (push) history.replaceState(null, '', '#/timelapse'); }
   else if (/^#?\d{1,4}$/.test(q)) {
     const id = Number(q.replace('#', '')); if (id < 1 || id > N) { err.textContent = 'Pocket numbers go from 1 to 2,500.'; return; }
-    focus = { type: 'id', id }; focusSet = new Set([id - 1]); lastPocket = id;
+    focus = { type: 'id', id }; focusSet = new Set([id - 1]); lastPocket = id; lastFocus = { type: 'id', q: String(id) };
     if (push) history.replaceState(null, '', '#/timelapse/' + id);
   } else if (/^0x[0-9a-f]{40}$/i.test(q)) {
     const addr = q.toLowerCase(); const ids = [];
     for (const p of ctx.byId().values()) if ((p.o || '').toLowerCase() === addr) ids.push(p.i);
     if (!ids.length) { err.textContent = 'That wallet holds no Pockets right now.'; return; }
-    ids.sort((a, b) => a - b); focus = { type: 'wallet', addr, ids }; focusSet = new Set(ids.map((i) => i - 1)); lastWallet = addr;
+    ids.sort((a, b) => a - b); focus = { type: 'wallet', addr, ids }; focusSet = new Set(ids.map((i) => i - 1)); lastWallet = addr; lastFocus = { type: 'wallet', q: addr };
     if (push) history.replaceState(null, '', '#/timelapse/' + addr);
   } else { err.textContent = 'Type a Pocket number, or a wallet that starts with 0x.'; return; }
   if (focus) $('#tlQ', root).value = focus.type === 'id' ? '#' + focus.id : focus.addr;
@@ -641,19 +641,21 @@ function setFocus(q, push, viaTab) {
 function pickMode(m) {
   const err = $('#tlErr', root);
   if (m === 'all') { setFocus(null, true); return; }
-  if (m === 'pocket') { if (focus && focus.type === 'id') return; if (lastPocket) { setFocus(String(lastPocket), true); return; } }
-  if (m === 'wallet') { if (focus && focus.type === 'wallet') return; if (lastWallet) { setFocus(lastWallet, true); return; } }
-  pending = m; err.textContent = '';
+  if (m === 'focus') {
+    if (focus) { syncModes(); return; }
+    if (lastFocus) { setFocus(lastFocus.q, true); if (focus) return; }
+  }
+  pending = 'focus'; err.textContent = '';
   const lab = $('#tlQLab', root), inp = $('#tlQ', root);
-  lab.textContent = m === 'pocket' ? 'Enter a Pocket number' : 'Enter a wallet address (0x…)';
-  inp.placeholder = m === 'pocket' ? 'Pocket #' : '0x… wallet';
-  root.querySelectorAll('.tl-modes [data-mode]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.mode === m)));
+  lab.textContent = 'Jump to a Pocket or a wallet';
+  inp.placeholder = 'Pocket # or 0x… wallet';
+  root.querySelectorAll('.tl-modes [data-mode]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.mode === 'focus')));
   inp.focus();
 }
 function syncModes() {
-  const m = pending || (!focus ? 'all' : focus.type === 'id' ? 'pocket' : 'wallet');
+  const m = pending || focus ? 'focus' : 'all';
   root.querySelectorAll('.tl-modes [data-mode]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.mode === m)));
-  const lab = $('#tlQLab', root); if (lab) lab.textContent = m === 'pocket' ? 'Pocket number' : m === 'wallet' ? 'Wallet address' : 'Jump to a Pocket or a wallet';
+  const lab = $('#tlQLab', root); if (lab) lab.textContent = 'Jump to a Pocket or a wallet';
 }
 // Pocket / Wallet views: the scrubber starts at the mint of the shown Pocket(s); switching views keeps the moment on screen when it is in range
 function applyRange(wasSub, oldStart) {
