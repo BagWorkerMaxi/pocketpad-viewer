@@ -126,3 +126,6 @@ body.tl-on .hero .tagline{max-width:46rem}
 .tl-hi{position:absolute;left:50%;bottom:58px;transform:translateX(-50%);z-index:3;display:flex;align-items:center;gap:8px;padding:7px 13px;border-radius:99px;background:rgba(18,11,7,.78);border:1px solid rgba(255,236,210,.14);color:#f3e6cf;font:600 12px/1 var(--sans);pointer-events:none;backdrop-filter:blur(6px)}
 .tl-hi[hidden]{display:none}
 .tl-hi span{display:block;width:12px;height:12px;border-radius:50%;border:2px solid rgba(243,230,207,.25);border-top-color:#f3e6cf;animation:tlSpin .7s linear infinite}
+
+/* Pocket view: the date label stays on one line on phones */
+@media (max-width:619px){.tl-when span{font-size:10.5px;letter-spacing:.05em;white-space:nowrap}}

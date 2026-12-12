@@ -1,7 +1,7 @@
 // Garden Timelapse: all 2,500 Pockets growing from mint day to today, each tile changing stage at the
 // moment it really did on-chain (public chain logs, see scripts/timelapse.mjs). Every tile shows that Pocket's OWN picture from that
 // moment (Pocket Pad's public image store, see scripts/timelapse-art.py). Canvas only, free, no sign-in.
-const V = '20261209tl5';
+const V = '20261212tl6';
 const $ = (s, el = document) => el.querySelector(s);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const ease = (x) => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
@@ -14,7 +14,7 @@ const NAME = ['Seed', 'Plant', 'Spirit'];
 
 let root = null, ctx = null, opened = 0;
 let D = null, tiles = null, sheets = [], ready = [], loading = null, kindA = new Uint8Array(N);
-let tMin = 0, tMax = 0, t = 0, playing = false, speed = 1, last = 0, raf = 0, useUTC = false;
+let tMin = 0, tMax = 0, allMax = 0, spiritCap = false, t = 0, playing = false, speed = 1, last = 0, raf = 0, useUTC = false;
 let stage = new Int8Array(N).fill(-2), aidx = new Int32Array(N).fill(-9), counts = [0, 0, 0], art = null;
 let cv = null, g = null, base = null, bg = null, W = 0, H = 0, cell = 0, cellH = 0, dpr = 1, ro = null;
 let fx = [], cam = { s: 1, x: 0.5, y: 0.5 }, camT = { s: 1, x: 0.5, y: 0.5 };
@@ -78,7 +78,7 @@ function stageAt(a, tt) {
   return [s, at, pc];
 }
 function prep() {
-  tMax = D.t1 - D.t0; tMin = -2 * 3600;
+  tMax = allMax = D.t1 - D.t0; tMin = -2 * 3600;
   let fs = null, me = 0;
   D.tok.forEach((a, j) => { me = Math.max(me, a[0]); for (let k = 1; k < a.length; k += 2) if (a[k] === 3 && (!fs || a[k + 1] < fs.t)) fs = { j, t: a[k + 1] }; });
   first = fs; mintEnd = me;
@@ -274,7 +274,10 @@ function makeNative(img) {
     out.data[b] = src[a]; out.data[b + 1] = src[a + 1]; out.data[b + 2] = src[a + 2]; out.data[b + 3] = 255;
   }
   nx.putImageData(out, 0, 0);
-  return { img: n, pw, ph, p };
+  // where the character itself is (used to frame Spirits, whose scene is mostly black), in native pixels
+  let bx0 = pw, by0 = ph, bx1 = -1, by1 = -1;
+  for (let j = 0; j < ph; j++) for (let i = 0; i < pw; i++) { const b = (j * pw + i) * 4; if (Math.max(out.data[b], out.data[b + 1], out.data[b + 2]) > 60) { if (i < bx0) bx0 = i; if (i > bx1) bx1 = i; if (j < by0) by0 = j; if (j > by1) by1 = j; } }
+  return { img: n, pw, ph, p, box: bx1 >= bx0 ? [bx0, by0, bx1 + 1, by1 + 1] : null };
 }
 function hiFor(ai) { if (!hiWanted() || ai < 0) return null; const e = hi.get(ai); return e && e.img ? e : null; }
 function updateHiBadge() {
@@ -297,6 +300,16 @@ function drawTile(j, s, ai, c = bg, scale = 1, alpha = 1, rect = null) {
   const T = tiles, li = ai % T.per, sx = (li % T.cols) * T.w, sy = Math.floor(li / T.cols) * T.h;
   const w = (cell - gap * 2) * scale, h = (cellH - gap * 2) * scale, dx = x + cell / 2 - w / 2, dy = y + cellH - gap - h;
   const hiE = hiFor(ai);
+  if (hiE && s === 2 && sub && SL && SL.ids.length === 1 && hiE.box) {
+    // a Spirit in Pocket view: zoom to the Spirit itself (plus a little of its glow) so it fills the frame instead of floating in black
+    const [bx0, by0, bx1, by1] = hiE.box, bw = bx1 - bx0, bh = by1 - by0, m = Math.max(bw, bh) * 0.1;
+    const sw = bw + m * 2, sh = bh + m * 2;
+    let k = Math.min(w / sw, h / sh); const ki = Math.floor(k); if (ki >= 1 && ki >= k * 0.86) k = ki;   // whole-number enlargement when it barely costs size
+    c.imageSmoothingEnabled = k < 1; c.imageSmoothingQuality = 'high'; c.globalAlpha = alpha;
+    c.save(); c.beginPath(); c.rect(x, y, cell, cellH); c.clip();
+    c.drawImage(hiE.img, bx0 - m, by0 - m, sw, sh, x + cell / 2 - sw * k / 2, y + cellH / 2 - sh * k / 2, sw * k, sh * k);
+    c.restore(); c.globalAlpha = 1; return;
+  }
   if (hiE) {
     // crisp pixel art: whole-number enlargement of the native pixels when it fits, otherwise the largest clean fit
     let k = Math.floor(Math.min(w / hiE.pw, h / hiE.ph)); if (k < 1) k = Math.min(w / hiE.pw, h / hiE.ph);
@@ -322,7 +335,7 @@ function rectOf(j) {
 function layoutSub() {
   if (!sub || !focus || !W) { SL = null; return; }
   const ids = (focus.type === 'id' ? [focus.id] : focus.ids).map((i) => i - 1), n = ids.length, cssW = $('#tlWrap', root)?.clientWidth || 1000;
-  const narrow = cssW < 620, one0 = n === 1, padX = W * (one0 ? 0.02 : narrow ? 0.03 : 0.035), top = H * (one0 ? (narrow ? 0.185 : 0.1) : narrow ? 0.2 : 0.15), bot = H * (one0 ? (narrow ? 0.145 : 0.09) : narrow ? 0.19 : 0.14), aw = W - padX * 2, ah = H - top - bot;
+  const narrow = cssW < 620, one0 = n === 1, padX = W * (one0 ? 0.035 : narrow ? 0.03 : 0.035), top = H * (one0 ? 0.035 : narrow ? 0.2 : 0.15), bot = H * (one0 ? 0.035 : narrow ? 0.19 : 0.14), aw = W - padX * 2, ah = H - top - bot;   // one Pocket: the picture fills the frame, the date sits over its top corner
   let best = null;
   for (let cols = 1; cols <= n; cols++) {
     const rows = Math.ceil(n / cols), gap = n === 1 ? 0 : Math.min(aw / cols, ah / rows) * 0.06;
@@ -385,7 +398,7 @@ function frame(now) {
     if (!sub && first && !momentDone && t < first.t && nt >= first.t) { momentDone = true; startMoment(now); }
     if (!sub && !mintToast && t < mintEnd && nt >= mintEnd) { mintToast = true; toast('Mint complete · all 2,500 Pockets planted as Seeds'); }
     t = Math.min(tMax, nt); update('anim');
-    if (t >= tMax) { if (rec) rec.endAt ??= now + 1600; else pause(); }
+    if (t >= tMax) { if (rec) rec.endAt ??= now + (spiritCap ? 2400 : 1600); else pause(); }
   }
   // camera
   if (moment && now > moment.until && !moment.out) { moment.out = true; $('#tlMoment', root).classList.remove('on'); setTimeout(() => { if (root) $('#tlMoment', root).hidden = true; }, 500); }
@@ -559,7 +572,7 @@ function hud() {
   const c = [0, 0, 0];
   if (sub && focus) { for (const id of viewIds()) { const s = stageAt(D.tok[id - 1], t)[0]; if (s >= 0) c[s]++; } } else { for (let s = 0; s < 3; s++) c[s] = counts[s]; }
   for (let s = 0; s < 3; s++) $('#tlC' + s, root).textContent = c[s].toLocaleString();
-  if (sub && focus && focus.type === 'id') { const id = focus.id, m0 = D.tok[id - 1][0]; $('#tlDay', root).textContent = t < m0 ? 'Before mint' : 'Pocket #' + id + ' · Day ' + (Math.floor((t - m0) / DAY) + 1) + (t >= tMax - 1 ? ' · today' : ''); }
+  if (sub && focus && focus.type === 'id') { const id = focus.id, m0 = D.tok[id - 1][0]; $('#tlDay', root).textContent = t < m0 ? 'Before mint' : 'Pocket #' + id + ' · Day ' + (Math.floor((t - m0) / DAY) + 1) + (t >= tMax - 1 ? (spiritCap ? ' · became a Spirit' : ' · today') : ''); }
   else if (sub && focus) { const m0 = tMin; $('#tlDay', root).textContent = focus.ids.length + ' Pocket' + (focus.ids.length === 1 ? '' : 's') + ' · Day ' + (Math.floor((t - m0) / DAY) + 1) + (t >= tMax - 1 ? ' · today' : ''); }
 }
 function toast(msg) {
@@ -641,6 +654,10 @@ function applyRange(wasSub, oldStart) {
   if (!sub) tMin = allMin;
   else if (focus.type === 'id') tMin = D.tok[focus.id - 1][0];
   else tMin = Math.min(...focus.ids.map((id) => D.tok[id - 1][0]));
+  // one Pocket that is a Spirit now: its story ends at the moment it became a Spirit, not today
+  tMax = allMax; spiritCap = false;
+  if (sub && focus.type === 'id') { const a = D.tok[focus.id - 1]; if (a.length > 1 && a[a.length - 2] === 3) { tMax = Math.max(a[a.length - 1], tMin + 60); spiritCap = true; } }
+  if (t > tMax) t = tMax;
   layoutSub();
   prepareHi();
   buildSamples();
@@ -651,7 +668,7 @@ function applyRange(wasSub, oldStart) {
 }
 function viewIds() { return focus ? (focus.type === 'id' ? [focus.id] : focus.ids) : null; }
 function buildSamples() {
-  const key = !focus ? 'all' : focus.type === 'id' ? 'p' + focus.id : 'w' + focus.addr;
+  const key = (!focus ? 'all' : focus.type === 'id' ? 'p' + focus.id : 'w' + focus.addr) + '@' + tMin + '-' + tMax;
   if (sampleCache[key]) { viewSamples = sampleCache[key]; return; }
   const ids = viewIds(), S = 360, out = [], n = ids ? ids.length : N;
   for (let i = 0; i <= S; i++) { const tt = tMin + (tMax - tMin) * i / S, c = [0, 0, 0];
