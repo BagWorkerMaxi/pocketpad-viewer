@@ -1,4 +1,4 @@
-// Pocket Almanac: unofficial live viewer. No wallet, no sign-in.
+// Pocket Viewer: unofficial live viewer. No wallet, no sign-in.
 import { textures } from './textures.js';
 const IMG = 'https://api.pocketpad.io/img/pocket';
 const META = 'https://pocketpad.io/api/pocket';
