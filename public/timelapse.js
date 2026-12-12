@@ -1,7 +1,7 @@
 // Garden Timelapse: all 2,500 Pockets growing from mint day to today, each tile changing stage at the
 // moment it really did on-chain (public chain logs, see scripts/timelapse.mjs). Every tile shows that Pocket's OWN picture from that
 // moment (Pocket Pad's public image store, see scripts/timelapse-art.py). Canvas only, free, no sign-in.
-const V = '20261212tl6';
+const V = '20261212tl7';
 const $ = (s, el = document) => el.querySelector(s);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const ease = (x) => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
@@ -110,7 +110,6 @@ function paintShell() {
           <div class="tl-chip" id="tlChip" hidden></div>
           <div class="tl-rec" id="tlRecBadge" hidden><span></span>Recording</div>
           <div class="tl-busy" id="tlBusy"><span></span></div>
-          <div class="tl-hi" id="tlHi" hidden><span></span>Loading full-size pictures</div>
         </div>
         <div class="tl-transport">
           <button type="button" class="tl-play" id="tlPlay" aria-label="Play">${ICON.play}</button>
@@ -192,14 +191,20 @@ function resize() {
 }
 function tileXY(j) { return [(j % COLS) * cell, Math.floor(j / COLS) * cellH]; }
 // ------------------------------------------------------------------------------------------------ full-size pictures (Pocket view, small Wallet views)
-// The tiles in the sheets are 60x48, so a big single Pocket looked blocky. For the Pocket view (and Wallet views with up to 24
-// Pockets) we load that Pocket's own full-size pictures (2064x672 scenes) on demand through /api/tlhero (same-origin, so clips and
-// share images can be exported), and draw them as crisp pixel art. Until one has loaded, or if it is missing, the tile is used.
-const HI_WALLET_MAX = 24, SRC_CX = 1070, SRC_WIN = 840, SRC_H = 672;
+// The tiles in the sheets are 60x48, so a big single Pocket looked blocky. For the Pocket view (and Wallet views whose tiles are
+// drawn bigger than the 60px tile, e.g. small wallets) we load that Pocket's own full-size pictures (2064x672 scenes) on demand through /api/tlhero (same-origin, so clips and
+// share images can be exported), and draw them as crisp pixel art. They load silently in the background; until one has loaded, or
+// if it is missing or slow, the tile is used. Bigger Wallet grids (e.g. 22 Pockets) keep the crisp, instant 60px tiles.
+const HI_TILE_MIN = 60, HI_TIMEOUT = 20000, SRC_CX = 1070, SRC_WIN = 840, SRC_H = 672;
 let stems = null, stemsLoad = null;
 const hi = new Map();          // tile index -> { img: canvas at native pixel size, pw, ph } | { failed: true } | { pending: true }
 let hiQueue = [], hiActive = 0;
-function hiWanted() { return sub && focus && (focus.type === 'id' || focus.ids.length <= HI_WALLET_MAX); }
+function hiWanted() {
+  if (!sub || !focus) return false;
+  if (focus.type === 'id') return true;
+  if (focus.ids.length <= 6) return true;
+  return !!SL && SL.cw / dpr > HI_TILE_MIN * 1.25;   // tile shown clearly bigger than its 60px source (CSS px): bigger wallets on phones keep the tiles
+}
 function loadStems() {
   if (stems || stemsLoad) return stemsLoad;
   stemsLoad = fetch('/timelapse/stems.json?v=' + tiles.v).then((r) => { if (!r.ok) throw new Error('stems'); return r.json(); }).then((j) => { stems = j.stems; }).catch(() => { stemsLoad = null; });
@@ -214,7 +219,7 @@ function tilesOfToken(j) {
 }
 let hiGen = 0;
 async function prepareHi() {
-  if (!hiWanted()) { hiQueue = []; return; }
+  if (!hiWanted()) { hiQueue = []; updateHiBadge(); return; }
   const gen = ++hiGen;
   await loadStems();
   if (gen !== hiGen || !stems || !hiWanted()) return;
@@ -229,9 +234,15 @@ function pumpHi() {
     const ai = hiQueue.shift(); if (hi.has(ai)) continue;
     const stem = stems && stems[ai]; if (!stem) { hi.set(ai, { failed: true }); continue; }
     hi.set(ai, { pending: true }); hiActive++;
-    const img = new Image();
-    img.onload = () => { hiActive--; try { hi.set(ai, makeNative(img)); } catch { hi.set(ai, { failed: true }); } pumpHi(); updateHiBadge(); kick(); };
-    img.onerror = () => { hiActive--; hi.set(ai, { failed: true }); pumpHi(); updateHiBadge(); };
+    const img = new Image(); let done = false;
+    const finish = (ok) => {   // load, error or timeout: always frees the slot so a slow picture can never stall the queue
+      if (done) return; done = true; clearTimeout(timer); hiActive--;
+      if (ok) { try { hi.set(ai, makeNative(img)); } catch { hi.set(ai, { failed: true }); } } else hi.set(ai, { failed: true });
+      pumpHi(); updateHiBadge(); if (ok) kick();
+    };
+    const timer = setTimeout(() => { img.src = ''; finish(false); }, HI_TIMEOUT);
+    img.onload = () => finish(true);
+    img.onerror = () => finish(false);
     img.src = '/api/tlhero?stem=' + encodeURIComponent(stem);
   }
 }
@@ -280,11 +291,7 @@ function makeNative(img) {
   return { img: n, pw, ph, p, box: bx1 >= bx0 ? [bx0, by0, bx1 + 1, by1 + 1] : null };
 }
 function hiFor(ai) { if (!hiWanted() || ai < 0) return null; const e = hi.get(ai); return e && e.img ? e : null; }
-function updateHiBadge() {
-  const el = root && $('#tlHi', root); if (!el) return;
-  const busy = hiWanted() && (hiActive > 0 || hiQueue.length > 0 || (!stems && stemsLoad));
-  el.hidden = !busy;
-}
+function updateHiBadge() { /* full-size pictures load silently: no overlay on the garden */ }
 
 const PLOT = ['#2a1b11', '#16291a', '#2d2214'];
 const RIM = ['rgba(0,0,0,0)', 'rgba(143,212,106,.38)', 'rgba(255,210,122,.6)'];
@@ -545,7 +552,7 @@ function drawGraph() {
       for (let i = 0; i <= S; i++) { const x = i / S * w, y = top + hh - (acc[i] + samples2[i][s]) / NN * hh; i ? gctx.lineTo(x, y) : gctx.moveTo(x, y); }
       for (let i = S; i >= 0; i--) gctx.lineTo(i / S * w, top + hh - acc[i] / NN * hh);
       gctx.closePath(); gctx.fillStyle = color; gctx.fill();
-      for (let i = 0; i <= S; i++) acc[i] += samples[i][s];
+      for (let i = 0; i <= S; i++) acc[i] += samples2[i][s];
     }
     gctx.restore();
   }
