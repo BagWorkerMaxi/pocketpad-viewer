@@ -783,25 +783,44 @@ async function shareImage() {
   out(`<img src="${url}" alt="Share image of the garden on this day"><div class="tl-row"><a class="tl-btn" href="${url}" download="${name}">Download PNG</a>${navigator.canShare ? '<button type="button" class="tl-btn ghost" id="tlShareImg">Share</button>' : ''}</div>`);
   $('#tlShareImg', root)?.addEventListener('click', () => { const f = new File([blob], name, { type: 'image/png' }); if (navigator.canShare({ files: [f] })) navigator.share({ files: [f], title: 'Garden Timelapse' }).catch(() => {}); });
 }
+let clipUrl = null;   // kept alive until the next clip or share image replaces it (revoking early breaks saving on Safari/iOS)
 function pickMime() {
   if (typeof MediaRecorder === 'undefined') return null;
-  for (const m of ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4;codecs=avc1', 'video/mp4']) if (MediaRecorder.isTypeSupported?.(m)) return m;
-  return null;
+  // MP4 (H.264) first: iPhone/Mac Photos, QuickTime and X handle .mp4 cleanly but often reject .webm
+  for (const m of ['video/mp4;codecs=avc1.42E01E', 'video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']) if (MediaRecorder.isTypeSupported?.(m)) return m;
+  return '';
+}
+function showClip(blob, type) {
+  const ext = type.includes('mp4') ? 'mp4' : 'webm';
+  if (clipUrl) URL.revokeObjectURL(clipUrl);
+  const url = clipUrl = URL.createObjectURL(blob), name = 'pocket-garden-timelapse.' + ext;
+  const file = new File([blob], name, { type });
+  let canShareFile = false; try { canShareFile = !!navigator.canShare && navigator.canShare({ files: [file] }); } catch {}
+  const mb = (blob.size / 1048576).toFixed(1);
+  out(`<div class="tl-ready"><div class="tl-ready-h"><b>Clip ready</b><span>${ext.toUpperCase()} · ${mb} MB</span><button type="button" class="tl-x" id="tlClipX" aria-label="Dismiss clip">×</button></div>` +
+    `<video src="${url}" controls playsinline loop muted></video>` +
+    `<div class="tl-row">${canShareFile ? '<button type="button" class="tl-btn" id="tlShareVid">Save / Share clip</button>' : ''}<a class="tl-btn${canShareFile ? ' ghost' : ''}" id="tlDlVid" href="${url}" download="${name}">Download clip</a></div>` +
+    `<p class="tl-note tl-ready-tip">${canShareFile ? 'Tap Save / Share clip, then choose Save Video.' : 'If the download does not start, press and hold the video (or right-click it) and choose Save.'}</p></div>`);
+  $('#tlShareVid', root)?.addEventListener('click', () => { navigator.share({ files: [file], title: 'Garden Timelapse' }).catch(() => {}); });
+  $('#tlClipX', root)?.addEventListener('click', () => out(''));
 }
 function recordClip() {
   if (!D || rec) return;
   const mime = pickMime(), c = document.createElement('canvas');
-  if (!mime || !c.captureStream) { out('<p class="tl-err">Clip recording is not supported in this browser. Try Chrome, Edge, Firefox or a recent Safari, or use Share image.</p>'); return; }
+  if (mime === null || !c.captureStream) { out('<p class="tl-err">Clip recording is not supported in this browser. Try Chrome, Edge, Firefox or a recent Safari, or use Share image.</p>'); return; }
   c.width = 1080; c.height = 1080;
-  const stream = c.captureStream(30); const mr = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 4e6 });
+  const stream = c.captureStream(30); let mr;
+  try { mr = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 4e6 } : { videoBitsPerSecond: 4e6 }); }
+  catch { try { mr = new MediaRecorder(stream); } catch { out('<p class="tl-err">Clip recording is not supported in this browser. Try Chrome, Edge, Firefox or a recent Safari, or use Share image.</p>'); return; } }
   const chunks = []; mr.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
   // whole story in about 14 s plus the slow mint and first Spirit moments
   rec = { c, cx: c.getContext('2d'), mr, speed: (tMax - tMin) / 14 / BASE_RATE, endAt: null };
+  mr.onerror = () => { if (rec && rec.mr === mr) { rec = null; playing = false; pause(); } if (root) { $('#tlRecBadge', root).hidden = true; $('#tlClip', root).disabled = false; } out('<p class="tl-err">Recording failed in this browser. Please try again, or use Share image.</p>'); };
   mr.onstop = () => {
-    const blob = new Blob(chunks, { type: mime.split(';')[0] }); const ext = mime.includes('mp4') ? 'mp4' : 'webm';
-    const url = URL.createObjectURL(blob), name = 'pocket-garden-timelapse.' + ext;
-    out(`<video src="${url}" controls playsinline loop muted></video><div class="tl-row"><a class="tl-btn" href="${url}" download="${name}">Download clip</a>${navigator.canShare ? '<button type="button" class="tl-btn ghost" id="tlShareVid">Share</button>' : ''}</div>`);
-    $('#tlShareVid', root)?.addEventListener('click', () => { const f = new File([blob], name, { type: blob.type }); if (navigator.canShare({ files: [f] })) navigator.share({ files: [f], title: 'Garden Timelapse' }).catch(() => {}); });
+    const type = ((mr.mimeType || mime || (chunks[0] && chunks[0].type) || 'video/webm').split(';')[0]) || 'video/webm';
+    const blob = new Blob(chunks, { type });
+    if (!blob.size) { out('<p class="tl-err">The clip came out empty. Please try recording again.</p>'); return; }
+    showClip(blob, type);
   };
   out(`<p class="tl-note">Recording ${sub && focus ? (focus.type === 'id' ? 'Pocket #' + focus.id : 'this wallet') : 'the whole garden'}, about 20 seconds…</p>`);
   $('#tlRecBadge', root).hidden = false; $('#tlClip', root).disabled = true;

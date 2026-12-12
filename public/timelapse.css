@@ -96,6 +96,11 @@ body.tl-on .hero .tagline{max-width:46rem}
 .tl-out{display:grid;gap:8px}
 .tl-out[hidden]{display:none}
 .tl-out img,.tl-out video{width:100%;border-radius:12px;border:1px solid var(--chipline);background:#100906}
+.tl-ready{display:grid;gap:8px}
+.tl-ready-h{display:flex;align-items:center;gap:8px}
+.tl-ready-h b{font:600 13.5px/1.2 var(--sans);color:var(--ink)}
+.tl-ready-h span{font:500 12px/1.2 var(--sans);color:var(--muted)}
+.tl-ready-tip{font-size:12px}
 .tl-note{margin:0;font:500 13px/1.4 var(--sans);color:var(--muted)}
 .tl-foot{margin:0;font:400 12.5px/1.5 var(--sans);color:var(--muted)}
 .tl-foot-bot{text-align:center}
